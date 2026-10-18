@@ -60,6 +60,8 @@ internal sealed class SessionManager : IDisposable
     // HDR support once at startup. Handed to the StreamSession; disposed here only if none comes.
     private DisplayAdaptation? _display;
 
+    private readonly ProgramAutostart _autostart;
+
     internal SessionManager(AppConfig config, DisplayOutput output, EncoderCapabilities encoder,
                             GameLibrary games, GamepadHub gamepads, TrayIcon tray,
                             SessionWatch sessionWatch, ScaleStore scales, MouseKeys mouseKeys,
@@ -76,8 +78,45 @@ internal sealed class SessionManager : IDisposable
         _mouseKeys = mouseKeys;
         _journal = journal;
 
+        _autostart = new ProgramAutostart(games, Busy, StartByItself);
         AdoptProgram();
     }
+
+    // Whether anything holds the machine, which the autostart waits out: an application, a stream,
+    // remote desktop, or nobody signed in for a program to run as.
+    private bool Busy()
+    {
+        lock (_gate)
+        {
+            if (_session is not null || _pending is not null ||
+                _watcher is { IsRunning: true } || _program is { IsRunning: true })
+            {
+                return true;
+            }
+        }
+
+        return _sessionWatch.IsRemote || (PlatformGuard.IsSystem && UserContext.ConsoleUserName() is null);
+    }
+
+    // The autostart's way in. False only when the program failed; a machine taken meanwhile is not.
+    private bool StartByItself(long gameId)
+    {
+        var target = _games.Target(gameId);
+        if (target is not { NoStream: true }) return false;
+        if (Busy()) return true;
+
+        if (!RunProgram(gameId, target, out _)) return false;
+
+        // A launch that came in while it started has the machine: the program gives way, as always.
+        bool overtaken;
+        lock (_gate) overtaken = _session is not null || _pending is not null || _watcher is { IsRunning: true };
+        if (overtaken) StopProgram();
+
+        return true;
+    }
+
+    // The autostart switch was set on the page for this program.
+    internal void AutostartSwitchedOn(long gameId) => _autostart.SwitchedOn(gameId);
 
     // A program a previous worker started is still this server's to show and to stop.
     private void AdoptProgram()
@@ -198,7 +237,8 @@ internal sealed class SessionManager : IDisposable
         return true;
     }
 
-    private void StopProgram()
+    // byHand: a person asked for it, which the autostart takes as "leave it alone".
+    private void StopProgram(bool byHand = false)
     {
         HostProgram? program;
         lock (_gate)
@@ -209,8 +249,11 @@ internal sealed class SessionManager : IDisposable
 
         if (program is null) return;
 
+        if (byHand && program.IsRunning) _autostart.StoppedByHand(program.GameId, program.Title);
+
         program.Stop();
         program.Dispose();
+        _autostart.Touch();
     }
 
     // The program ended, on its own or stopped: it is no longer the machine's current application.
@@ -232,7 +275,11 @@ internal sealed class SessionManager : IDisposable
         // Not when another program has just replaced this one: its record must stay.
         if (nothingRuns) _games.RecordRunningProgram(null);
 
-        if (gone is not null) Log.Info($"\"{gone.Title}\" is no longer running");
+        if (gone is null) return;
+
+        Log.Info($"\"{gone.Title}\" is no longer running");
+        _autostart.ClosedByItself(gone.GameId, gone.Title);
+        _autostart.Touch();
     }
 
     // The application identifier /serverinfo reports, which is how a client chooses between Start
@@ -673,7 +720,11 @@ internal sealed class SessionManager : IDisposable
 
     // Shutting the server down. The stream is taken down and the game is left alone: this
     // machine is going away, which is no reason for someone's game to.
-    internal void Shutdown() => Stop(closeTheGame: false);
+    internal void Shutdown()
+    {
+        _autostart.Dispose();
+        Stop(closeTheGame: false);
+    }
 
     // The machine is going to sleep, off, or signed out: the stream ends here and the client is
     // told. The game stays running and claimed, ready to resume after a wake.
@@ -699,7 +750,7 @@ internal sealed class SessionManager : IDisposable
         // A cancel ends the program too; a shutdown leaves it running for the next worker.
         if (closeTheGame)
         {
-            StopProgram();
+            StopProgram(byHand: true);
         }
         else
         {
@@ -758,6 +809,7 @@ internal sealed class SessionManager : IDisposable
         display?.Dispose();
 
         if (session is not null) _tray.SetState("waiting for a client");
+        _autostart.Touch();
     }
 
     // Called by the session when it stops from the inside. The teardown goes to another thread:
@@ -912,6 +964,7 @@ internal sealed class SessionManager : IDisposable
         }
 
         Log.Info("this machine is no longer running a game");
+        _autostart.Touch();
 
         // Not on the watcher's own thread: EndStream disposes the session, and the session's
         // teardown waits on threads this one has no business blocking.

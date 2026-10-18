@@ -26,6 +26,10 @@
 <label>[[Arguments]] <span class=hint>[[optional — added after what it starts with]]</span><input id=args></label>
 <label>[[From this folder]] <span class=hint>[[optional — many games look for their own files beside it]]</span><input id=folder></label>
 <label class=switch><input type=checkbox id=nostream><span>[[Launch only, no streaming]]</span></label>
+<div id=autorun hidden>
+<label class=switch><input type=checkbox id=autostart><span>[[Start automatically when the host is idle]]</span></label>
+<label id=autodelayrow>[[Idle minutes before it starts]] <span class=hint>[[one program only; idle is nothing running, no stream, no remote desktop and nobody at the keyboard. Stopped by hand or closed, it waits for the server to restart]]</span><select id=autodelay><option>1</option><option>3</option><option>5</option><option>7</option><option>9</option><option>15</option></select></label>
+</div>
 </div>
 <div class=tab id=tab-art hidden>
 <div class=cover><div id=preview><span>[[no cover]]</span></div><div class=coverdo>

@@ -87,14 +87,16 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')shot.classList.remov
 
 const games=$('games'),editor=$('editor'),title=$('title'),command=$('command'),folder=$('folder'),
 editorsaid=$('editorsaid'),arturl=$('arturl'),args=$('args'),nostream=$('nostream'),
+autostart=$('autostart'),autodelay=$('autodelay'),
 preview=$('preview'),streamtab=$('streamtab');
 let editing=0,pending=null,previewUrl='';
 function tab(name){document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===name));
 document.querySelectorAll('#editor .tab').forEach(t=>t.hidden=t.id!=='tab-'+name);}
 $('tabs').addEventListener('click',e=>{const b=e.target.closest('button[data-tab]');if(b)tab(b.dataset.tab);});
 function showKind(){const off=nostream.checked;streamtab.hidden=off;$('find').hidden=off;
+$('autorun').hidden=!off;$('autodelayrow').hidden=!autostart.checked;
 if(off&&streamtab.classList.contains('on'))tab('main');}
-nostream.addEventListener('change',showKind);
+nostream.addEventListener('change',showKind);autostart.addEventListener('change',showKind);
 function show(src){if(previewUrl&&src!==previewUrl){URL.revokeObjectURL(previewUrl);previewUrl='';}
 preview.style.backgroundImage=src?'url("'+src+'")':'';preview.classList.toggle('has',!!src);}
 function showStored(){if(!editing){show('');return;}
@@ -133,10 +135,10 @@ catch{told.textContent='[[Check failed]]';}
 link.classList.remove('busy');
 delete update.dataset.busy;
 setTimeout(()=>{told.textContent='';delete link.dataset.busy;},5000);});
-function open(id,name,starts,from,level,cardOn,extra,noStream){editing=id;
+function open(id,name,starts,from,level,cardOn,extra,noStream,autoMin){editing=id;
 $('editortitle').textContent=id?'[[Edit game]]':'[[Add a game]]';
 title.value=name||'';command.value=starts||'';folder.value=from||'';args.value=extra||'';
-nostream.checked=noStream==='1';showKind();
+nostream.checked=noStream==='1';autostart.checked=+autoMin>0;autodelay.value=+autoMin>0?autoMin:'5';showKind();
 quality.value=level===undefined?2:level;
 (document.querySelector('#splash input[value="'+cardOn+'"]')||document.querySelector('#splash input[value="1"]')).checked=true;
 editorsaid.textContent='';
@@ -146,7 +148,7 @@ $('cancel').addEventListener('click',()=>editor.close());
 $('save').addEventListener('click',async()=>{
 if(!title.value.trim()||!command.value.trim()){
 editorsaid.textContent='[[A game needs a name and something to start.]]';return;}
-const r=await fetch('/?save='+editing+'&title='+encodeURIComponent(title.value)+'&command='+encodeURIComponent(command.value)+'&folder='+encodeURIComponent(folder.value)+'&args='+encodeURIComponent(args.value)+'&nostream='+(nostream.checked?1:0)+'&quality='+quality.value+'&card='+document.querySelector('#splash input:checked').value);
+const r=await fetch('/?save='+editing+'&title='+encodeURIComponent(title.value)+'&command='+encodeURIComponent(command.value)+'&folder='+encodeURIComponent(folder.value)+'&args='+encodeURIComponent(args.value)+'&nostream='+(nostream.checked?1:0)+'&autostart='+(nostream.checked&&autostart.checked?autodelay.value:0)+'&quality='+quality.value+'&card='+document.querySelector('#splash input:checked').value);
 const [said,id]=(await r.text()).split('\n');editorsaid.textContent=said;
 if(!id)return;
 if(pending){editorsaid.textContent=await sendCover(id,pending);pending=null;}
@@ -193,7 +195,7 @@ const button=e.target.closest('button[data-do]');if(!button)return;
 const tile=button.closest('.game');
 if(button.dataset.do==='edit'){open(tile.dataset.id,tile.dataset.title,tile.dataset.command,
 tile.dataset.folder,tile.dataset.quality,tile.dataset.card,tile.dataset.args,
-tile.dataset.nostream);return;}
+tile.dataset.nostream,tile.dataset.autostart);return;}
 if(button.dataset.do==='start'){button.disabled=true;
 scansaid.textContent=await (await fetch('/?start='+tile.dataset.id)).text();
 await reload();setTimeout(()=>{scansaid.textContent='';},5000);return;}

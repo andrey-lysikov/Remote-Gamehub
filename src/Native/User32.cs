@@ -182,6 +182,19 @@ internal static class User32
     [DllImport("user32.dll")]
     internal static extern nint GetForegroundWindow();
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct LastInputInfo
+    {
+        // Set to the size of this structure before the call, or it is refused.
+        internal uint Size;
+        // GetTickCount when this session last had keyboard or mouse input.
+        internal uint Time;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetLastInputInfo(ref LastInputInfo info);
+
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool IsZoomed(nint window);

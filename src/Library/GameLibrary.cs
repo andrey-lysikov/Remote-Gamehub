@@ -638,7 +638,8 @@ internal sealed class GameLibrary
     internal sealed record GameDetail(long Id, string Source, string Title, string LaunchCommand,
                                       string? InstallPath, long ArtStamp, bool Manual, bool ArtManual,
                                       StreamQuality Quality, SplashMode Splash,
-                                      string? Arguments = null, bool NoStream = false);
+                                      string? Arguments = null, bool NoStream = false,
+                                      int Autostart = 0);
 
     internal IReadOnlyList<GameDetail> Details()
     {
@@ -648,7 +649,7 @@ internal sealed class GameLibrary
         {
             using var command = _database.Command(
                 "SELECT id, source, title, launch_command, install_path, box_art_path, manual, " +
-                "art_manual, quality, starting_card, arguments, no_stream FROM games " +
+                "art_manual, quality, starting_card, arguments, no_stream, autostart FROM games " +
                 "WHERE removed_at IS NULL ORDER BY title COLLATE NOCASE;");
 
             using var reader = command.ExecuteReader();
@@ -666,7 +667,8 @@ internal sealed class GameLibrary
                     Quality(reader.GetInt64(8)),
                     Splash(reader.GetInt64(9)),
                     reader.IsDBNull(10) ? null : reader.GetString(10),
-                    reader.GetInt64(11) != 0));
+                    reader.GetInt64(11) != 0,
+                    (int)reader.GetInt64(12)));
             }
         }
 
@@ -976,6 +978,42 @@ internal sealed class GameLibrary
             command.Parameters.AddWithValue("$card", (int)splash);
             command.Parameters.AddWithValue("$id", gameId);
             command.ExecuteNonQuery();
+        }
+    }
+
+    // Marks the one program that starts by itself after this many idle minutes, or unmarks it with
+    // zero. True when the row was off before: switching it on again is a fresh start for it.
+    internal bool RecordAutostart(long gameId, int minutes)
+    {
+        lock (_database.Gate)
+        {
+            using var before = _database.Command("SELECT autostart FROM games WHERE id = $id;");
+            before.Parameters.AddWithValue("$id", gameId);
+            var wasOn = Convert.ToInt64(before.ExecuteScalar() ?? 0L) != 0;
+
+            // One statement, so there is never a moment with two rows marked.
+            using var command = _database.Command(
+                "UPDATE games SET autostart = CASE WHEN id = $id THEN $minutes ELSE 0 END " +
+                "WHERE id = $id OR $minutes > 0;");
+            command.Parameters.AddWithValue("$minutes", minutes);
+            command.Parameters.AddWithValue("$id", gameId);
+            command.ExecuteNonQuery();
+
+            return minutes > 0 && !wasOn;
+        }
+    }
+
+    // The program to start by itself and its idle minutes; null when none is marked.
+    internal (long GameId, int Minutes)? AutostartProgram()
+    {
+        lock (_database.Gate)
+        {
+            using var command = _database.Command(
+                "SELECT id, autostart FROM games " +
+                "WHERE autostart > 0 AND no_stream = 1 AND removed_at IS NULL LIMIT 1;");
+
+            using var reader = command.ExecuteReader();
+            return reader.Read() ? (reader.GetInt64(0), (int)reader.GetInt64(1)) : null;
         }
     }
 
