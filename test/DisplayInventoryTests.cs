@@ -167,4 +167,22 @@ public class DisplayInventoryTests
         Assert.True(DisplayInventory.HasVirtualDisplay(adapters));
         Assert.False(DisplayInventory.HasVirtualDisplay(new[] { Adapter(0, "NVIDIA GeForce RTX 4080") }));
     }
+
+    [Theory]
+    [InlineData(270, true)]
+    [InlineData(399, true)]
+    [InlineData(400, false)]
+    [InlineData(1000, false)]
+    public void An_HDR_screen_under_DisplayHDR_400_is_dim(int peakNits, bool dim)
+    {
+        var screen = HdrDisplay.Rec2020 with { MaxLuminance = peakNits, MaxFullFrameLuminance = peakNits };
+
+        Assert.Equal(dim, screen.IsDim);
+    }
+
+    [Fact]
+    public void A_screen_that_answers_nothing_is_not_called_dim()
+    {
+        Assert.False(HdrDisplay.Rec2020.IsDim);
+    }
 }

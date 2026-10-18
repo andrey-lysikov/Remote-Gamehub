@@ -91,7 +91,7 @@ Source layout (`src/`, namespace `RemoteGameHub.<Folder>`):
   survive a refresh (file input, dialogs) lives in the static `page.html`.
 - `AppParameters.cs` — only constants shared by several classes (identity, ports, project link,
   desktop app id). A constant used by one class lives in that class. Anything a user may change
-  belongs in `AppConfig` + `sample.conf` instead.
+  belongs in `AppConfig` + the settings table in `readme.md` instead.
 
 Runtime files (`Remote-Gamehub.conf/.log/.db/.pem`, `covers/`) live beside the exe or in
 `%LOCALAPPDATA%\Remote-Gamehub` for an installed copy (the console user's profile when SYSTEM).
@@ -108,7 +108,7 @@ Runtime files (`Remote-Gamehub.conf/.log/.db/.pem`, `covers/`) live beside the e
 - No comments anywhere else: build/installer scripts (`*.ps1`), workflows, csproj, manifest,
   `.wxs`, `.gitignore`/`.gitattributes`, `src/Web/*`. Not comments, keep them:
   `#Requires` in `.ps1`, `<!--part:name-->` markers in `page.html` (parsed by `WebAssets.cs`),
-  and the `#` notes in `sample.conf` (user docs, must match `ConfFormat`, checked by a test).
+  and the `#` notes `ConfFormat.Write` puts in the config file (user docs).
 - Version is always two numbers `major.minor` (`1.6`, never `1.6.0`): csproj `<Version>`, tags
   `vX.Y`, changelog `## X.Y`, UI. Only the MSI internally gets `X.Y.0` (Windows Installer needs it).
 - Localization: every user-visible text (web page, tray menu, balloons, cards, messages Moonlight
@@ -119,7 +119,8 @@ Runtime files (`Remote-Gamehub.conf/.log/.db/.pem`, `covers/`) live beside the e
 - Log messages are written for the person reading the log: say what happened and what to do.
   Use `Log.Info/Warn/Error/Event/Crash` appropriately; failures that are not fatal are logged, not thrown.
 - Single exe is a promise: new assets become `EmbeddedResource`s, no new native dependencies.
-- New config key: property with default in `AppConfig`, read in its `Load`, documented in `sample.conf`.
+- New config key: property with default in `AppConfig`, read in its `Load`, noted in `ConfFormat.Write`,
+  described in the settings table of `readme.md`.
 - LF line endings everywhere (`.gitattributes`).
 - `SQLitePCLRaw.bundle_e_sqlite3` is referenced explicitly (3.x, SQLite 3.53) above the 2.1.x that
   `Microsoft.Data.Sqlite` pulls in, to get the newest native SQLite with security fixes.
@@ -149,7 +150,9 @@ Last check: **2026-09-27**. At the start of a session, if this date is more than
   range) looks too light and banded even with a native HDR game (Forza Horizon 6). The host side
   was checked by reading (shader, range, NVENC VUI offsets, HDR metadata) and no fault was found;
   not yet compared against another client. The gamma 2.2 step above is right for SDR content in
-  HDR and is not the fix for this.
+  HDR and is not the fix for this. Lead (2026-10-18): the host screen (28E850) reports a 270-nit
+  peak, so the game grades for 270 nits; the stream now warns about it (`HdrDisplay.IsDim`). Next:
+  Windows HDR Calibration run through the stream on the TV, or the game's HDR peak set to the TV's.
 - Not confirmed: the TV client is set to 150 Mbit/s, and at 4K the stream sits at 108–109 Mbit/s
   in detailed scenes, which is where the user sees stutter while the server log shows no loss and
   no repeated frames. Lowering the client's bitrate to 50–60 Mbit/s has not been tried yet.

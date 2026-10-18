@@ -1,10 +1,16 @@
 # Changelog
 
+## 2.4
+
+* Fixed a frame race at high resolution
+* Config section in readme.md
+
 ## 2.3
 
 * Status page fits a phone screen, and redisign graphics
 * Paired devices can be renamed on the status page, and can export/import
 * Some HDR and Surround audion fixes
+* The log warns when an HDR stream comes from a screen under 400 nits, and says how to grade for the TV
 
 ## 2.2
 

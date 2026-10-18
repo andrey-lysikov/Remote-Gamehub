@@ -4,7 +4,7 @@
 namespace RemoteGameHub.App;
 
 // The one place that knows the name, the meaning and the wording of every setting. Adding one:
-// a default on AppConfig, a line in Read, a note and a line in Write, the same text in sample.conf.
+// a default on AppConfig, a line in Read, a note and a line in Write, a row in readme.md.
 internal static class ConfFormat
 {
     // Bounds for configured values. Out-of-range numbers are clamped and logged, never thrown:

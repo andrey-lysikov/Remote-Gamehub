@@ -32,7 +32,7 @@ public class TextTests
     private static string Repository()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "sample.conf")))
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "changelog.md")))
             directory = directory.Parent;
 
         return directory!.FullName;
