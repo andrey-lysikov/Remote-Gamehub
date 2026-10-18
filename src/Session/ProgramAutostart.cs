@@ -20,7 +20,7 @@ internal sealed class ProgramAutostart : IDisposable
     private readonly GameLibrary _games;
     private readonly Func<bool> _busy;
     private readonly Func<long, bool> _start;
-    private readonly Timer _timer;
+    private readonly System.Threading.Timer _timer;
     private readonly object _gate = new();
 
     // Programs given up on in this run of the server.
@@ -36,7 +36,7 @@ internal sealed class ProgramAutostart : IDisposable
         _games = games;
         _busy = busy;
         _start = start;
-        _timer = new Timer(_ => Check(), null, CheckMs, CheckMs);
+        _timer = new System.Threading.Timer(_ => Check(), null, CheckMs, CheckMs);
     }
 
     // Whether the idle minutes have run out, counting from the later of the machine's last use
