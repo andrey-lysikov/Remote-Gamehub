@@ -70,6 +70,12 @@ internal readonly record struct HdrDisplay(int RedX, int RedY, int GreenX, int G
     internal static HdrDisplay Rec2020 => new(35400, 14600, 8500, 79800, 6550, 2300,
                                               15635, 16450, 50, 1000, 1000);
 
+    // DisplayHDR 400 is the lowest tier VESA certifies; below it a screen is HDR in name only,
+    // and games grade their highlights down to it.
+    internal const int DimPeakNits = 400;
+
+    internal bool IsDim => MaxLuminance < DimPeakNits;
+
     internal static HdrDisplay From(in DxgiOutputDesc1 desc)
     {
         static int Chromaticity(float value) => (int)Math.Round(value * 50000.0);

@@ -969,6 +969,9 @@ internal sealed class StreamSession : IDisposable
     // the log at the top of every stream. Process-wide: a stream is a new instance each time.
     private static readonly HashSet<(int, int, int, int)> SizeMismatchWarned = new();
 
+    // Screens already warned about for a dim HDR peak, by device name, for the same reason.
+    private static readonly HashSet<string> DimHdrWarned = new(StringComparer.OrdinalIgnoreCase);
+
     // How long an unchanged picture may go unsent. Well inside the seven seconds a client waits
     // before deciding the host has stopped, and long enough that an idle desktop costs nothing.
     private static readonly TimeSpan StillFrameEvery = TimeSpan.FromMilliseconds(500);
@@ -1790,6 +1793,27 @@ internal sealed class StreamSession : IDisposable
                         Log.Info("the client was told the stream is high dynamic range, and what " +
                                  $"this screen shows: up to {duplicator.Hdr.MaxLuminance} nits, " +
                                  $"{duplicator.Hdr.MaxFullFrameLuminance} over a whole white frame");
+
+                        // The game reads the same peak and grades to it, so a bright TV gets a
+                        // picture squeezed for a dim monitor. Only the person can change that.
+                        var firstTime = false;
+                        if (duplicator.Hdr.IsDim)
+                        {
+                            lock (DimHdrWarned) firstTime = DimHdrWarned.Add(_output.DeviceName);
+                        }
+
+                        if (firstTime)
+                        {
+                            var peak = duplicator.Hdr.MaxLuminance;
+                            Log.Warn(
+                                $"This screen says it shows at most {peak} nits, and games grade their HDR\n" +
+                                "picture to what the screen says: the client gets highlights squeezed under\n" +
+                                $"{peak} nits, which on a brighter TV looks flat, too light and banded.\n" +
+                                "What to do: run Windows HDR Calibration (Microsoft Store) inside a stream, on\n" +
+                                "the client's screen, so that this screen reports the TV's range (the profile\n" +
+                                "then belongs to this screen); or set the game's own HDR peak brightness to\n" +
+                                "the TV's; or stream this game in SDR.");
+                        }
                     }
                 }
             }

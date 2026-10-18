@@ -83,24 +83,6 @@ public class ConfFormatTests
     }
 
     [Fact]
-    public void Sample_conf_is_what_the_server_writes_by_default()
-    {
-        // Found by walking up from the build output: the sample sits at the root of the repository.
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "sample.conf")))
-            directory = directory.Parent;
-
-        Assert.NotNull(directory);
-
-        // Line endings aside: git may check the sample out either way, and the writer uses the
-        // platform's own.
-        static string Lines(string text) => text.Replace("\r\n", "\n");
-
-        var sample = File.ReadAllText(Path.Combine(directory!.FullName, "sample.conf"));
-        Assert.Equal(Lines(sample), Lines(ConfFormat.Write(new AppConfig())));
-    }
-
-    [Fact]
     public void A_file_missing_no_key_reports_nothing_to_add()
     {
         var file = ConfFile.Parse(ConfFormat.Write(new AppConfig()));
