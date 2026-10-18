@@ -63,6 +63,9 @@ Source layout (`src/`, namespace `RemoteGameHub.<Folder>`):
   sees it as `currentgame`; launch/resume stream a short notice card (no capture, no display/audio
   change) then end gracefully; `/cancel` kills the process tree. Adopted by a restarted worker via
   the `running_program` table.
+  `ProgramAutostart`: one such entry may be marked (`games.autostart`, idle minutes) to start by
+  itself after that much idle (`SessionManager.Busy`, remote desktop, `GetLastInputInfo`); a stop
+  by hand or a close by itself leaves it alone until the worker restarts or the switch is set again.
   Capture loop (`StreamSession`): frames are sent on the stream's own clock, but when the screen
   runs at the stream's rate a frame that is a moment late is waited for (half an interval) instead
   of the last being sent twice; the `stream:` log line counts those repeats. A removed graphics

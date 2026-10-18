@@ -400,8 +400,14 @@ internal sealed class WebConsole : IAsyncDisposable
 
             // Save answers with the row's identifier, which is the new one when a game is being
             // added: the switches below belong to that row and are written straight after.
+            var noStream = request.Query("nostream") == "1";
             var saved = _games.Save(toSave, title, command, folder,
-                (request.Query("args") ?? string.Empty).Trim(), request.Query("nostream") == "1");
+                (request.Query("args") ?? string.Empty).Trim(), noStream);
+
+            // Only a program without a stream starts by itself, and only after one of the offered delays.
+            var autostart = noStream && int.TryParse(request.Query("autostart"), out var minutes) &&
+                            ProgramAutostart.Delays.Contains(minutes) ? minutes : 0;
+            if (_games.RecordAutostart(saved, autostart)) _sessions.AutostartSwitchedOn(saved);
 
             if (int.TryParse(request.Query("card"), out var splash) && Enum.IsDefined(typeof(SplashMode), splash))
                 _games.RecordSplash(saved, (SplashMode)splash);
@@ -575,6 +581,7 @@ internal sealed class WebConsole : IAsyncDisposable
                         $"data-command=\"{Escape(game.LaunchCommand)}\" " +
                         $"data-args=\"{Escape(game.Arguments ?? string.Empty)}\" " +
                         $"data-nostream={(game.NoStream ? 1 : 0)} " +
+                        $"data-autostart={game.Autostart} " +
                         $"data-folder=\"{Escape(game.InstallPath ?? string.Empty)}\" " +
                         $"data-quality={(int)game.Quality} " +
                         $"data-card={(int)game.Splash}>");
@@ -623,6 +630,7 @@ internal sealed class WebConsole : IAsyncDisposable
             html.Append($"<p class=q>{Escape(Text.T(game.Source))}" +
                         (changed && game.Source != "by hand" ? Text.T(" (changed)") : string.Empty) +
                         (game.NoStream ? Text.T(" · no stream") : string.Empty) +
+                        (game.NoStream && game.Autostart > 0 ? Text.T(" · autostart") : string.Empty) +
                         "</p>");
             html.Append("</article>");
         }

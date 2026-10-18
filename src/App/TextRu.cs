@@ -10,6 +10,11 @@ internal static class TextRu
     internal static readonly IReadOnlyDictionary<string, string> Strings = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         [" · no stream"] = " · без стрима",
+        [" · autostart"] = " · автозапуск",
+        ["Start automatically when the host is idle"] = "Запускать автоматически, когда хост простаивает",
+        ["Idle minutes before it starts"] = "Минут простоя до запуска",
+        ["one program only; idle is nothing running, no stream, no remote desktop and nobody at the keyboard. Stopped by hand or closed, it waits for the server to restart"] =
+            "только у одной программы; простой — ничего не запущено, нет стрима и удалённого рабочего стола, никто не трогает клавиатуру и мышь. Если её остановить вручную или она закроется, автозапуск ждёт перезапуска сервера",
         [" (changed)"] = " (изменена)",
         ["\"{0}\" closed as soon as it started; the log says why."] = "«{0}»: процесс завершился сразу после запуска; причина в логе.",
         ["\"{0}\" could not be started or closed at once; the log says why."] = "«{0}»: не удалось запустить, или процесс сразу завершился; причина в логе.",

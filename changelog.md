@@ -4,6 +4,7 @@
 
 * Fixed a frame race at high resolution
 * Config section in readme.md
+* Autostart for a program without a stream: it starts by itself after 1–15 idle minutes (no application, no stream, no remote desktop, nobody at the keyboard), gives way to anything launched, and comes back once the host is idle again
 
 ## 2.3
 

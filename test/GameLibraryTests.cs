@@ -350,4 +350,33 @@ public class GameLibraryTests
         // A second pass with nothing newly missing finds nothing to forget.
         Assert.Equal(0, library.ForgetMissingArtwork());
     }
+
+    [Fact]
+    public void Only_one_program_starts_by_itself_and_switching_it_on_again_is_reported()
+    {
+        using var folder = new TestFolder();
+        using var database = Database.Open(folder.Path);
+        var library = new GameLibrary(database);
+
+        var llama = library.Save(0, "llama", @"C:\llama\server.exe", null, noStream: true);
+        var script = library.Save(0, "script", @"C:	oolsun.cmd", null, noStream: true);
+        var game = library.Save(0, "Dolphin", "steam://rungameid/12345", null);
+
+        Assert.Null(library.AutostartProgram());
+
+        Assert.True(library.RecordAutostart(llama, 5));
+        Assert.False(library.RecordAutostart(llama, 7));
+        Assert.Equal((llama, 7), library.AutostartProgram()!.Value);
+
+        Assert.True(library.RecordAutostart(script, 3));
+        Assert.Equal((script, 3), library.AutostartProgram()!.Value);
+        Assert.Equal(0, library.Details().Single(g => g.Id == llama).Autostart);
+
+        library.RecordAutostart(script, 0);
+        Assert.Null(library.AutostartProgram());
+
+        // A game with a stream never starts by itself, whatever the row says.
+        library.RecordAutostart(game, 5);
+        Assert.Null(library.AutostartProgram());
+    }
 }

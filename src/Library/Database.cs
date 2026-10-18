@@ -361,6 +361,21 @@ internal sealed class Database : IDisposable
             version = 18;
         }
 
+        if (version < 19)
+        {
+            // autostart: minutes of idle after which a program without a stream starts by itself;
+            // 0 is off, and at most one row has it on (GameLibrary.RecordAutostart).
+            Execute(_connection,
+                """
+                BEGIN;
+                ALTER TABLE games ADD COLUMN autostart INTEGER NOT NULL DEFAULT 0;
+                PRAGMA user_version = 19;
+                COMMIT;
+                """);
+
+            version = 19;
+        }
+
         Log.Info(from == version
             ? $"database {Path}, schema version {version}"
             : $"database {Path}, schema migrated from version {from} to {version}");
