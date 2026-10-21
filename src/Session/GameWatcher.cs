@@ -27,12 +27,12 @@ internal sealed class GameWatcher : IDisposable
 
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
 
-    // How long a window already in front at the launch must stay there to count as waiting on the
-    // player: a launcher that was open and focused does not change the foreground window.
-    private static readonly TimeSpan WindowWaitsAfter = TimeSpan.FromSeconds(8);
+    // How long after the launch any window may count as waiting on the player: Steam shows its own
+    // "launching" window for several seconds, and that took the starting card away.
+    private static readonly TimeSpan WindowWaitsAfter = TimeSpan.FromSeconds(20);
 
-    // How long one window must stay in front before it counts as waiting at all: Steam flashes its
-    // own window for a second or two on every launch, and that took the starting card away.
+    // How long one window must stay in front before it counts as waiting at all, so a window
+    // flashed for a moment later on does not take the card away either.
     private static readonly TimeSpan WindowSettlesAfter = TimeSpan.FromSeconds(3);
 
     // The window last seen in front and since when, for WindowSettlesAfter.
@@ -51,7 +51,6 @@ internal sealed class GameWatcher : IDisposable
     private readonly string _title;
     private readonly string? _installPath;
     private readonly Action<int>? _finished;
-    private readonly nint _foregroundAtLaunch;
     private readonly CancellationTokenSource _stopping = new();
     private readonly Thread _thread;
 
@@ -74,24 +73,21 @@ internal sealed class GameWatcher : IDisposable
     // launcher, a sign-in, a windowed game. Read for SplashMode.Auto.
     internal bool WindowWaiting { get; private set; }
 
-    private GameWatcher(int appId, string title, string? installPath, nint foregroundAtLaunch,
-                        Action<int>? finished)
+    private GameWatcher(int appId, string title, string? installPath, Action<int>? finished)
     {
         _appId = appId;
         _title = title;
         _installPath = installPath;
-        _foregroundAtLaunch = foregroundAtLaunch;
         _finished = finished;
 
         _thread = new Thread(Watch) { IsBackground = true, Name = "game-watch" };
     }
 
     // Begins watching. Returns at once: the answer arrives in the log and through finished.
-    // foregroundAtLaunch is the window that was in front before the command ran.
     internal static GameWatcher Start(int appId, string title, string? installPath,
-                                      nint foregroundAtLaunch, Action<int>? finished = null)
+                                      Action<int>? finished = null)
     {
-        var watcher = new GameWatcher(appId, title, installPath, foregroundAtLaunch, finished);
+        var watcher = new GameWatcher(appId, title, installPath, finished);
         watcher._thread.Start();
         return watcher;
     }
@@ -240,10 +236,7 @@ internal sealed class GameWatcher : IDisposable
 
         if (window == 0 || IsShellWindow(window) || User32.IsIconic(window)) return false;
         if (!User32.IsZoomed(window) && TryFullscreenWindow(out _)) return false;
-        if (_frontFor.Elapsed < WindowSettlesAfter) return false;
-
-        // One brought forward by the launch counts once settled; one already there only after a while.
-        return window != _foregroundAtLaunch || HasStarted || sinceLaunch >= WindowWaitsAfter;
+        return _frontFor.Elapsed >= WindowSettlesAfter && sinceLaunch >= WindowWaitsAfter;
     }
 
     private static bool IsShellWindow(nint window)

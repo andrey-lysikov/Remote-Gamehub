@@ -894,9 +894,6 @@ internal sealed class SessionManager : IDisposable
         var workingDirectory = new[] { target.WorkingDirectory, target.InstallPath }
             .FirstOrDefault(folder => !string.IsNullOrWhiteSpace(folder) && Directory.Exists(folder));
 
-        // Before the command runs, so a launcher it brings forward is told from what was there.
-        var foregroundAtLaunch = User32.GetForegroundWindow();
-
         try
         {
             // As the person signed in whenever this server is SYSTEM: a game run as SYSTEM finds no
@@ -931,8 +928,7 @@ internal sealed class SessionManager : IDisposable
         lock (_gate)
         {
             _watcher?.Dispose();
-            _watcher = GameWatcher.Start(appId, target.Title, target.InstallPath, foregroundAtLaunch,
-                                         GameFinished);
+            _watcher = GameWatcher.Start(appId, target.Title, target.InstallPath, GameFinished);
         }
 
         return true;
