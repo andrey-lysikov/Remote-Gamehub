@@ -394,6 +394,7 @@ internal static class Program
         var scales = new ScaleStore(database);
         DisplayAdaptation.RestoreLeftoverScales(scales);
         DisplayAdaptation.RestoreLeftoverHdr(scales);
+        DisplayAdaptation.RestoreLeftoverModes(scales);
         var mouseKeys = new MouseKeys(database);
         mouseKeys.RestoreLeftover();
         var clients = new ClientStore(database);
@@ -431,6 +432,12 @@ internal static class Program
 
         using var sessions = new SessionManager(config, preflight.Output!, encoder, games,
                                                 gamepads, tray, session, scales, mouseKeys, journal);
+
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) =>
+        {
+            if (!sessions.Status.Streaming)
+                ThreadPool.QueueUserWorkItem(_ => DisplayAdaptation.RestoreLeftoverModes(scales));
+        };
 
         // Stops outside addresses hammering forwarded ports; refuses nobody unless Upnp is on, and
         // keeps its counts in the database so a restarted worker hands out no clean slate.

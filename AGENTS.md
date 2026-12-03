@@ -1,7 +1,7 @@
-# CLAUDE.md
+# AGENTS.md
 
 Remote-Gamehub — a from-scratch GameStream (NVIDIA Shield protocol) host for Windows 11 x64,
-compatible with stock Moonlight clients. Sunshine-equivalent, written in C# (.NET 10).
+compatible with stock Moonlight clients. Sunshine-equivalent, written in C# (.NET 11).
 
 ## Target platform
 
@@ -10,25 +10,37 @@ integrated/Intel GPUs or software encoding — don't add build scripts or code p
 
 ## Build and test
 
-- `./build.ps1` — restore + `dotnet publish -c Release` into `build/Remote-Gamehub.exe`
-  (single-file, framework-dependent, needs .NET Desktop Runtime 10). Cleans `bin/`/`obj/` after.
-- `dotnet test test/Remote-Gamehub.Tests.csproj -c Release` — xUnit tests (same as CI).
-- Single test: `dotnet test test/Remote-Gamehub.Tests.csproj --filter "FullyQualifiedName~ConfFileTests"`
-- `./installer/installer.ps1 -Version X.Y` — WiX 6 MSI into `build/Remote-Gamehub.msi` (needs the exe first).
+Development happens on a Mac; the exe is built and tested only in GitHub Actions on Windows.
+Nothing Windows-only is run locally: no `build.ps1`, no `installer.ps1`, no `dotnet test`
+against the real csproj (it targets `win-x64`).
+
+- `dotnet build src/Remote-Gamehub.csproj -c Release` — local compile check only (0 warnings is
+  the bar; the Homebrew SDK builds `net11.0-windows` fine with `EnableWindowsTargeting`).
+- Tests run in CI on every push to `main` and every PR (`tests.yml`). To run them locally, copy
+  the sources to a temp folder, strip `UseWindowsForms`/x64/RID from both csproj, add
+  `FrameworkReference Microsoft.WindowsDesktop.App.WindowsForms` and drop
+  `Microsoft.WindowsDesktop.App` from the test `runtimeconfig.json` — then
+  `dotnet test`. Expect ~21 failures in Windows-dependent tests (D3D shaders, game-folder
+  scanners, WinForms cards, process spawning); that set is the macOS baseline, not a regression.
+- `./build.ps1` and `./installer/installer.ps1 -Version X.Y` — CI only (Windows runner):
+  single-file `build/Remote-Gamehub.exe` and the WiX 6 MSI. Never run them on the Mac.
 - Diagnostic CLI flags of the exe: `--list-displays`, `--encoder-test`, `--scan-games`,
   `--capture-test`, `install-service`, `uninstall-service`. Output goes to the log.
 
-Never delete `build/` wholesale: the app writes its config, log, DB and certificate next to the exe.
+Never delete `build/` wholesale on the Windows host: the app writes its config, log, DB and
+certificate next to the exe.
 
 ## Release process
 
-Pushing to `main` runs `.github/workflows/release.yml`: tests, then a release **only if**
-`<Version>` in `src/Remote-Gamehub.csproj` (strictly `major.minor`, e.g. `1.6`) is higher than the
-newest `v*` tag **and** `changelog.md` has a non-empty `## X.Y` section. To release: bump the
-version and add the changelog section in the same push. Running `release.yml` by hand
-on the already released version rebuilds it: moves the tag to the current commit, replaces the
-MSI and the notes of that release. PRs run only `tests.yml`; pushes to other
-branches run nothing. `build-latest-changes.yml` (manual) builds the exe of any branch as a download.
+Releases are cut from tags. Pushing a tag `vX.Y` runs `.github/workflows/release.yml`: tests, then
+a build and a GitHub release with the MSI, its notes taken from the `## X.Y` section of
+`changelog.md`. The workflow fails if the tag does not match `<Version>` in
+`src/Remote-Gamehub.csproj` (strictly `major.minor`, e.g. `1.6`) or the changelog section is
+missing or empty. To release: bump the version and add the changelog section, push to `main`, then
+`git tag vX.Y && git push origin vX.Y`. Running `release.yml` by hand with an existing tag rebuilds
+that release: replaces the MSI and the notes, the tag stays where it is. `tests.yml` runs on every
+push to `main` and every PR into it; pushes to other branches run nothing.
+`build-latest-changes.yml` (manual) builds the exe of any branch as a download.
 
 ## Architecture
 
@@ -75,10 +87,11 @@ Source layout (`src/`, namespace `RemoteGameHub.<Folder>`):
   WASAPI audio + Opus (Concentus), display mode/scale switching.
   `ColourConverter`: HDR is scRGB → BT.2020 PQ (same maths as Sunshine); below Windows' SDR white
   level (`DisplayControl.SdrWhiteNits`) the picture is re-decoded from sRGB to gamma 2.2.
-  `ScaleStore` keeps what a stream changed and still owes the screen — the desktop scale and the
-  HDR switch (`display_scales`, `display_hdr`) — and both are put back at the next start if a
-  shutdown or a lost screen prevented it. `DisplayAdaptation` prefers a refresh rate equal to or a
-  multiple of the client's fps and warns in the log when the screen has none (judder).
+  `ScaleStore` keeps what a stream changed and still owes the screen — the desktop scale, full
+  display mode and HDR switch (`display_scales`, `display_modes`, `display_hdr`) — and puts them
+  back when possible, including deferred retries after a driver refusal and at the next start.
+  A background restore never changes a display that an active stream owns. `DisplayAdaptation`
+  prefers a refresh rate equal to or a multiple of the client's fps and warns about uneven rates.
   `AudioAdaptation` adds "Steam Streaming Speakers" from Steam's own driver (`DiInstallDriverW`)
   when surround is asked for and the device is missing, then restores the default device.
 - `Library/` — game scanners (Steam, Xbox, Epic, GOG, EA, Battle.net, folders), SQLite `Database`,
@@ -127,18 +140,19 @@ Runtime files (`Remote-Gamehub.conf/.log/.db/.pem`, `covers/`) live beside the e
 - LF line endings everywhere (`.gitattributes`).
 - `SQLitePCLRaw.bundle_e_sqlite3` is referenced explicitly (3.x, SQLite 3.53) above the 2.1.x that
   `Microsoft.Data.Sqlite` pulls in, to get the newest native SQLite with security fixes.
-- Stay on the current .NET LTS (10); move to a new major only after its GA release.
+- Stay on the current .NET (11, STS until 2028-11); move to a new major only after its GA release.
 
 ## Monthly dependency check
 
-Last check: **2026-09-27**. At the start of a session, if this date is more than a month old:
+Last check: **2026-12-03**. At the start of a session, if this date is more than a month old:
 
 1. `dotnet list src/Remote-Gamehub.csproj package --outdated` and the same for
    `test/Remote-Gamehub.Tests.csproj`; update to the latest stable versions (no previews/RCs).
 2. Check .NET: latest LTS patch in
    `https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/releases-index.json`;
    change the TFM only for a GA LTS major, and tell the user first.
-3. Run the tests and `./build.ps1`; confirm the native SQLite version (`select sqlite_version()`).
+3. Run the tests (locally in a temp copy, see "Build and test") and let CI do `build.ps1`;
+   confirm the native SQLite version (`select sqlite_version()`).
    Do not run the exe against the real data in `%LOCALAPPDATA%\Remote-Gamehub`.
 4. Update the date above, and report what changed.
 - Tests: xUnit, one `*Tests.cs` per unit, method names in `Snake_case_sentences`; use `TestFolder`
@@ -148,14 +162,5 @@ Last check: **2026-09-27**. At the start of a session, if this date is more than
 ## Working notes
 
 - The user checks behaviour on a real Windows host and drops its `Remote-Gamehub.log` into the
-  repository root (git-ignored) for analysis; read it before guessing.
-- Open question (2026-10-11): an HDR stream to the living-room TV (Moonlight, 4K at 50 fps, limited
-  range) looks too light and banded even with a native HDR game (Forza Horizon 6). The host side
-  was checked by reading (shader, range, NVENC VUI offsets, HDR metadata) and no fault was found;
-  not yet compared against another client. The gamma 2.2 step above is right for SDR content in
-  HDR and is not the fix for this. Lead (2026-10-18): the host screen (28E850) reports a 270-nit
-  peak, so the game grades for 270 nits; the stream now warns about it (`HdrDisplay.IsDim`). Next:
-  Windows HDR Calibration run through the stream on the TV, or the game's HDR peak set to the TV's.
-- Not confirmed: the TV client is set to 150 Mbit/s, and at 4K the stream sits at 108–109 Mbit/s
-  in detailed scenes, which is where the user sees stutter while the server log shows no loss and
-  no repeated frames. Lowering the client's bitrate to 50–60 Mbit/s has not been tried yet.
+  repository root (git-ignored) for analysis; read it before guessing. The host itself is not
+  used for builds or tests — those are GitHub Actions on Windows.

@@ -63,7 +63,7 @@ if (-not (Test-Path $packageWxs)) {
 }
 
 if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
-    throw 'The .NET 10 SDK is required: https://dotnet.microsoft.com/download/dotnet/10.0'
+    throw 'The .NET 11 SDK is required: https://dotnet.microsoft.com/download/dotnet/11.0'
 }
 
 if (-not (Test-Path $exe)) {

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.5
+
+* Built on .NET 11; the .NET 11 Desktop Runtime is required on the host
+* API keys, passwords and session encryption keys are redacted from diagnostic logs
+* The original display mode is saved and restored reliably, including after a driver refusal
+* Moonlight's client installation id is shown on the status page for diagnostics
+* Detailed client FEC reports and per-call NVENC timings explain packet loss and encoder stalls
+* Transient UDP buffer exhaustion is retried without tearing down the control stream
+* Releases are built from version tags only; commits and pull requests run the tests
+
 ## 2.4
 
 * Fixed a frame race at high resolution

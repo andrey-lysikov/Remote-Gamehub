@@ -106,9 +106,124 @@ internal sealed class HostProgram : IDisposable
 
         if (process is null) return null;
 
-        Log.Event($"\"{target.Title}\" is running without a stream (pid {process.Id}): {target.FullCommand}");
+        // A program's arguments are its own, and often hold an API key. The command that ran is
+        // still identifiable without copying the secret into a log sent for support.
+        Log.Event($"\"{target.Title}\" is running without a stream (pid {process.Id}): " +
+                  CommandForLog(target.FullCommand));
 
         return new HostProgram(process, gameId, appId, target.Title, StartTime(process), finished, output);
+    }
+
+    // The parser is Windows-style: quotes may surround a whole argument or just its value.
+    // A following option is not consumed as a value, except a quoted value beginning with '-'.
+    // A missing argument is masked rather than copied or passed through to the log.
+    internal static string CommandForLog(string command)
+    {
+        var result = new System.Text.StringBuilder();
+        var position = 0;
+
+        while (position < command.Length)
+        {
+            var token = NextToken(command, ref position);
+            var text = token.Text;
+            var equals = text.IndexOf('=');
+            var name = equals >= 0 ? text[..equals] : text;
+
+            if (!IsSecretOption(name))
+            {
+                result.Append(command, token.Start, token.End - token.Start);
+                continue;
+            }
+
+            if (equals >= 0)
+            {
+                var equalsAt = command.IndexOf('=', token.Start, token.ContentEnd - token.Start);
+                result.Append(command, token.Start, equalsAt - token.Start + 1);
+                result.Append("<redacted>");
+                result.Append(command, token.ContentEnd, token.End - token.ContentEnd);
+            }
+            else
+            {
+                result.Append(command, token.Start, token.ContentEnd - token.Start);
+                result.Append(" <redacted>");
+
+                var quotedValue = position < command.Length && command[position] is '\'' or '"';
+                if (token.HasFollowingToken &&
+                    (quotedValue || !NextTokenIsAnOption(command, position)))
+                {
+                    var value = NextToken(command, ref position);
+                    result.Append(command, value.ContentEnd, value.End - value.ContentEnd);
+                }
+                else if (token.ContentEnd < token.End)
+                {
+                    // Keep the separator before a preserved following option, but do not eat '-'.
+                    result.Append(command, token.ContentEnd, token.End - token.ContentEnd);
+                }
+            }
+        }
+
+        return result.ToString();
+    }
+
+    private static (int Start, int End, int ContentEnd, string Text, bool HasFollowingToken)
+        NextToken(string command, ref int position)
+    {
+        var start = position;
+        var text = new System.Text.StringBuilder();
+        var contentEnd = start;
+        var quote = '\0';
+
+        while (position < command.Length)
+        {
+            var c = command[position];
+            if (quote != '\0')
+            {
+                position++;
+                if (c == quote)
+                {
+                    quote = '\0';
+                    continue;
+                }
+
+                if (c == '\\' && position + 1 < command.Length && command[position + 1] == quote)
+                {
+                    position++;
+                    c = command[position];
+                }
+
+                text.Append(c);
+                continue;
+            }
+            else if (c is '\'' or '"')
+            {
+                quote = c;
+                position++;
+                continue;
+            }
+            else if (char.IsWhiteSpace(c))
+            {
+                break;
+            }
+
+            text.Append(command[position++]);
+        }
+
+        contentEnd = position;
+        while (position < command.Length && char.IsWhiteSpace(command[position])) position++;
+
+        return (start, position, contentEnd, text.ToString(), position < command.Length);
+    }
+
+    private static bool NextTokenIsAnOption(string command, int position) =>
+        position < command.Length && command[position] == '-';
+
+    private static bool IsSecretOption(string name)
+    {
+        if (!name.StartsWith('-')) return false;
+        name = name.TrimStart('-').ToLowerInvariant();
+        return name is "api-key" or "api_key" or "apikey" or "access-token" or "access_token" or
+            "auth-token" or "auth_token" or "token" or "password" or "passwd" or "secret" or
+            "client-secret" or "client_secret" or "private-key" or "private_key";
     }
 
     // Takes back the program a previous worker started, if that very process is still running.

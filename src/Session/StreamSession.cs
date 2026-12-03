@@ -15,9 +15,11 @@ namespace RemoteGameHub.Session;
 // What a client asked for at /launch or /resume, before the RTSP negotiation fills in the rest.
 // The mode fields are zero/false when an older client sends none of them. ClientName is the paired
 // device's name, known from its certificate at /launch; RTSP that follows has only the address.
+// ClientId is Moonlight's persistent installation uniqueid, diagnostic only: it is not a credential.
 internal sealed record LaunchRequest(int AppId, byte[] RiKey, uint RiKeyId, int AudioChannels = 2,
                                      int Width = 0, int Height = 0, int Fps = 0,
-                                     bool HdrRequested = false, string? ClientName = null);
+                                     bool HdrRequested = false, string? ClientName = null,
+                                     string? ClientId = null, string? PairedClientId = null);
 
 // One client, streaming. /launch carries the encryption key but not the resolution or the codec,
 // which arrive in the RTSP ANNOUNCE, so the session is only built when the negotiation completes.
@@ -329,18 +331,18 @@ internal sealed class SessionManager : IDisposable
 
     // What is happening right now, in the words the status page uses. Under the same lock as the
     // rest, so it cannot describe a session that ended while it was being written out.
-    internal (bool Streaming, string Client, string? ClientName, string Detail) Status
+    internal (bool Streaming, string Client, string? ClientName, string? ClientId, string Detail) Status
     {
         get
         {
             lock (_gate)
             {
-                if (_session is null) return (false, string.Empty, null, string.Empty);
+                if (_session is null) return (false, string.Empty, null, null, string.Empty);
 
                 // The same few words the tray and the log carry. What is being sent, with nothing
                 // explained: the log is where the reasons are.
                 return (true, _session.Negotiation.ClientAddress.ToString(), _session.ClientName,
-                        _session.Detail());
+                        _session.ClientId, _session.Detail());
             }
         }
     }
@@ -917,11 +919,11 @@ internal sealed class SessionManager : IDisposable
                 Process.Start(start);
             }
 
-            Log.Event($"asked the shell to start \"{target.Title}\": {target.FullCommand}");
+            Log.Event($"asked the shell to start \"{target.Title}\": {HostProgram.CommandForLog(target.FullCommand)}");
         }
         catch (Exception error)
         {
-            Log.Warn($"\"{target.FullCommand}\" could not be started: {error.Message}");
+            Log.Warn($"\"{HostProgram.CommandForLog(target.FullCommand)}\" could not be started: {error.Message}");
             return false;
         }
 
@@ -1059,8 +1061,10 @@ internal sealed class StreamSession : IDisposable
     // The numbers this session was built from, for the status page to describe.
     internal StreamNegotiation Negotiation => _negotiation;
 
-    // The paired device's name from its launch; null when the launch did not know it.
+    // The paired device's name and Moonlight installation id from its launch; null when unknown.
     internal string? ClientName { get; }
+    internal string? ClientId { get; }
+    internal string? PairedClientId { get; }
 
     // What is actually being sent rather than what was asked for. Set once the capture and the
     // encoder are open.
@@ -1213,6 +1217,9 @@ internal sealed class StreamSession : IDisposable
 
     // Packets the client says it did not receive, since the report last looked.
     private int _packetsLost;
+    private readonly FecReportAggregator _fec = new();
+
+    // Counters are drained only after a frame was sent; an idle capture must not erase reports.
 
     // When the client last reported loss, as stopwatch ticks. Read on the capture thread to decide
     // how hard to ration key frames; written on the control thread, so through Volatile.
@@ -1254,6 +1261,8 @@ internal sealed class StreamSession : IDisposable
         _config = config;
         _output = output;
         ClientName = request.ClientName;
+        ClientId = request.ClientId;
+        PairedClientId = request.PairedClientId;
         _preAdapted = preAdapted;
         _notice = notice;
         _scales = scales;
@@ -1318,6 +1327,8 @@ internal sealed class StreamSession : IDisposable
             Volatile.Write(ref _lastLossTicks, _clock.Elapsed.Ticks);
             Interlocked.Add(ref _packetsLost, lost);
         };
+        _control.FecReported += fec => _fec.Add(fec);
+        _fec.LossObserved += () => Volatile.Write(ref _lastLossTicks, _clock.Elapsed.Ticks);
 
 
         // Rumble goes back over the same channel, one byte widened to two (x257: 0xFF to 0xFFFF).
@@ -1355,7 +1366,8 @@ internal sealed class StreamSession : IDisposable
 
         // The end of a stream is recorded three ways; without this the log read, with Debug
         // off, as a stream that ended without ever starting.
-        Log.Event($"the stream started: {Describe()}");
+        Log.Event($"the stream started: {Describe()}" +
+                  (ClientId is null ? string.Empty : $" [client {GameStreamServer.ShortId(ClientId)}]"));
     }
 
     // The picture, from the screen to the wire. One frame per tick of the negotiated rate whether
@@ -1827,7 +1839,8 @@ internal sealed class StreamSession : IDisposable
                 _video.SendFrame(unit.Span, wantKeyFrame, frameIndex,
                     (uint)(now.TotalSeconds * RtpClockHz));
                 report.Sent(unit.Length, wantKeyFrame, card is not null,
-                            again: card is null && !deskChanged);
+                            again: card is null && !deskChanged,
+                            network: TakeNetworkReport());
                 Step("sending the frame");
 
                 // Once, after the first frame: whether the picture is high dynamic range is not
@@ -2021,6 +2034,31 @@ internal sealed class StreamSession : IDisposable
         }
     }
 
+    internal readonly record struct NetworkReport(int Asked, int Lost, long FecReports,
+        long FecReportsWithLoss, long FecDataMissing, long FecParityMissing, long FecHoles,
+        int TransientSends);
+
+    // Control and UDP errors arrive on other threads. One atomic hand-off per frame gives the
+    // ten-second report a coherent batch without holding a lock in the receive path.
+    private NetworkReport TakeNetworkReport()
+    {
+        _lastTransientSends = _video.TransientSendFailures;
+
+        var fec = _fec.Take();
+
+        return new NetworkReport(
+            Interlocked.Exchange(ref _keyFramesAsked, 0),
+            Interlocked.Exchange(ref _packetsLost, 0),
+            fec.Reports,
+            fec.ReportsWithMissingData,
+            fec.MissingData,
+            fec.MissingParity,
+            fec.SequenceGaps,
+            _lastTransientSends);
+    }
+
+    private int _lastTransientSends;
+
     // What the capture loop did, written under Debug at the first frame and then every ten
     // seconds: frames, bytes, and the split between fresh captures and re-sent still pictures.
     private sealed class FrameReport(Stopwatch clock)
@@ -2029,6 +2067,8 @@ internal sealed class StreamSession : IDisposable
 
         private TimeSpan _since = clock.Elapsed;
         private int _fresh, _idle, _unavailable, _sent, _keyFrames, _asked, _lost, _again;
+        private long _fecReports, _fecReportsWithLoss, _fecDataMissing, _fecParityMissing, _fecHoles;
+        private int _transientSends, _previousTransientSends;
         private long _composed;
         private long _bytes;
         private bool _first = true;
@@ -2053,13 +2093,28 @@ internal sealed class StreamSession : IDisposable
 
         internal void PacketsLost(int count) => _lost += count;
 
+        private void Network(NetworkReport report)
+        {
+            _asked += report.Asked;
+            _lost += report.Lost;
+            _fecReports += report.FecReports;
+            _fecReportsWithLoss += report.FecReportsWithLoss;
+            _fecDataMissing += report.FecDataMissing;
+            _fecParityMissing += report.FecParityMissing;
+            _fecHoles += report.FecHoles;
+            _transientSends += Math.Max(0, report.TransientSends - _previousTransientSends);
+            _previousTransientSends = report.TransientSends;
+        }
+
         // again: the same picture as the frame before, because the desktop gave no new one in time.
-        internal void Sent(int bytes, bool keyFrame, bool card, bool again = false)
+        internal void Sent(int bytes, bool keyFrame, bool card, bool again = false,
+                           NetworkReport network = default)
         {
             _sent++;
             if (again) _again++;
             _bytes += bytes;
             if (keyFrame) _keyFrames++;
+            Network(network);
 
             if (_first)
             {
@@ -2078,6 +2133,12 @@ internal sealed class StreamSession : IDisposable
                      $"{_keyFrames} key frame(s)" +
                      (_asked > _keyFrames ? $" of {_asked} asked for" : string.Empty) +
                      (_lost > 0 ? $", {_lost} packet(s) lost on the way" : string.Empty) +
+                     (_fecReports > 0
+                         ? $", FEC: {_fecReports} incomplete block(s), " +
+                           $"{_fecDataMissing} data and {_fecParityMissing} parity packet(s) " +
+                           $"absent before reconstruction, {_fecHoles} contiguous sequence gap(s)"
+                         : string.Empty) +
+                     (_transientSends > 0 ? $", {_transientSends} video packet(s) dropped after transient send retries" : string.Empty) +
                      $"); the desktop changed {_fresh} times" +
                      (_composed > _fresh ? $" of {_composed} it composed" : string.Empty) +
                      $" and was " +
@@ -2086,6 +2147,8 @@ internal sealed class StreamSession : IDisposable
 
             _since = clock.Elapsed;
             _fresh = _idle = _unavailable = _sent = _keyFrames = _asked = _lost = _again = 0;
+            _fecReports = _fecReportsWithLoss = _fecDataMissing = _fecParityMissing = _fecHoles = 0;
+            _transientSends = 0;
             _composed = 0;
             _bytes = 0;
         }

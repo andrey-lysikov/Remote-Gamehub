@@ -761,11 +761,14 @@ internal sealed class EnetHost : IDisposable
 
             var offset = 4;   // room for the largest header; trimmed below if sentTime is absent
             ushort flags = 0;
+            var sentBefore = _sent.Count;
+            var acksTaken = new List<Acknowledgement>();
 
             while (_acks.Count > 0 && offset + CommandSizes[CommandAcknowledge] <= _mtu)
             {
                 var ack = _acks[0];
                 _acks.RemoveAt(0);
+                acksTaken.Add(ack);
 
                 datagram[offset] = CommandAcknowledge;   // acks themselves are never acked
                 datagram[offset + 1] = ack.ChannelId;
@@ -811,17 +814,30 @@ internal sealed class EnetHost : IDisposable
                 BinaryPrimitives.WriteUInt16BigEndian(datagram.AsSpan(2), peerWord);
             }
 
-            try
+            if (!TransientDatagramSend.Send(_socket, datagram.AsSpan(start, offset - start),
+                                            _peerEndPoint, "ENet"))
             {
-                _socket.SendTo(datagram.AsSpan(start, offset - start), _peerEndPoint);
-            }
-            catch (Exception)
-            {
-                // The service tick's timeout logic decides whether the peer is gone.
+                // Roll back the tentative datagram. A retry keeps every ACK and reliable command
+                // in its original order, without consuming sequence numbers or starting its RTO.
+                for (var index = _sent.Count - 1; index >= sentBefore; index--)
+                {
+                    var command = _sent[index];
+                    command.SendAttempts--;
+                    command.SentTime = 0;
+                    _outgoing.Insert(0, command);
+                }
+
+                _sent.RemoveRange(sentBefore, _sent.Count - sentBefore);
+                _acks.InsertRange(0, acksTaken);
                 return;
             }
         }
     }
+
+    // No ordinary socket error is ignored. Only Windows' transient buffer exhaustion and a
+    // portable WouldBlock are safe to leave to UDP/ENet's next send; the socket remains usable.
+    internal static bool IsTransientSendError(SocketError error) =>
+        error is SocketError.NoBufferSpaceAvailable or SocketError.WouldBlock;
 
     private void ResetPeer()
     {

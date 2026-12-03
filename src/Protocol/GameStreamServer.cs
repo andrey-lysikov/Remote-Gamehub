@@ -415,8 +415,8 @@ internal sealed class GameStreamServer : IAsyncDisposable
         "/serverinfo" => ServerInfo(known, reachedAt),
         "/applist" => AppList(),
         "/pair" => await _pairing.HandleAsync(request, address, cancel),
-        "/launch" => Launch(request, address, reachedAt, Who(known, address), known?.Name),
-        "/resume" => Resume(request, address, reachedAt, Who(known, address), known?.Name),
+        "/launch" => Launch(request, address, reachedAt, Who(known, address), known),
+        "/resume" => Resume(request, address, reachedAt, Who(known, address), known),
         "/cancel" => Cancel(Who(known, address)),
         _ => null,
     };
@@ -628,9 +628,10 @@ internal sealed class GameStreamServer : IAsyncDisposable
 
     // Starts a session. The client sends the key its input and control messages are encrypted
     // with, what it wants to run, and a picture shape — the picture is agreed later over RTSP.
-    private string Launch(HttpRequest request, IPAddress? from, EndPoint? reachedAt, string who, string? name)
+    private string Launch(HttpRequest request, IPAddress? from, EndPoint? reachedAt, string who,
+                          KnownClient? known)
     {
-        var launch = ReadLaunchRequest(request) is { } asked ? asked with { ClientName = name } : null;
+        var launch = ReadLaunchRequest(request) is { } asked ? IdentifyClient(asked, known) : null;
         if (launch is null)
             return LaunchRefused(400, Text.T("The launch request is missing or malforming a parameter " +
                                              "this server needs."));
@@ -651,9 +652,31 @@ internal sealed class GameStreamServer : IAsyncDisposable
         });
     }
 
+    // The uniqueid is Moonlight's persistent installation identifier. It is never used to admit
+    // a request: the already-paired certificate remains the only client identity that is trusted.
+    internal static LaunchRequest IdentifyClient(LaunchRequest request, KnownClient? known)
+    {
+        if (request.ClientId is not null && known is not null &&
+            !string.Equals(request.ClientId, known.UniqueId, StringComparison.OrdinalIgnoreCase))
+        {
+            Log.Info($"\"{known.Name}\" reports a different Moonlight installation id " +
+                     $"(was {ShortId(known.UniqueId)}, now {ShortId(request.ClientId)}); " +
+                     "the certificate remains the identity used for access");
+        }
+
+        return request with { ClientName = known?.Name, PairedClientId = known?.UniqueId };
+    }
+
+    internal static string ShortId(string id) => id.Length <= 16 ? id : id[..16] + "…";
+
+    // The installation identifier is ASCII hexadecimal, at most 64 characters as parsed by
+    // stock Moonlight. Ignore malformed diagnostic metadata rather than refuse a valid launch.
+    internal static string? ReadClientId(string? id) =>
+        id is { Length: > 0 and <= 64 } && id.All(Uri.IsHexDigit) ? id.ToLowerInvariant() : null;
+
     // The parameters a launch and a resume both carry: what to run, and the key everything this
     // client sends afterwards will be encrypted with.
-    private static LaunchRequest? ReadLaunchRequest(HttpRequest request)
+    internal static LaunchRequest? ReadLaunchRequest(HttpRequest request)
     {
         var riKeyText = request.Query("rikey");
         var riKeyIdText = request.Query("rikeyid");
@@ -699,8 +722,10 @@ internal sealed class GameStreamServer : IAsyncDisposable
         var (width, height, fps) = ParseMode(request.Query("mode"));
         var hdrRequested = request.Query("hdrMode") == "1";
 
+        var clientId = ReadClientId(request.Query("uniqueid"));
+
         return new LaunchRequest(appId, riKey, unchecked((uint)riKeyId), audioChannels,
-            width, height, fps, hdrRequested);
+            width, height, fps, hdrRequested, ClientId: clientId);
     }
 
     // "1920x1080x60". Anything else, including no mode at all, comes back as zeros.
@@ -737,9 +762,10 @@ internal sealed class GameStreamServer : IAsyncDisposable
 
     // Reattaches to a session already running. This server reports a running application only
     // while it is actually streaming, so this is asked when a client's own stream dropped.
-    private string Resume(HttpRequest request, IPAddress? from, EndPoint? reachedAt, string who, string? name)
+    private string Resume(HttpRequest request, IPAddress? from, EndPoint? reachedAt, string who,
+                          KnownClient? known)
     {
-        var resume = ReadLaunchRequest(request) is { } asked ? asked with { ClientName = name } : null;
+        var resume = ReadLaunchRequest(request) is { } asked ? IdentifyClient(asked, known) : null;
         if (resume is null)
         {
             return BuildDocument(xml =>

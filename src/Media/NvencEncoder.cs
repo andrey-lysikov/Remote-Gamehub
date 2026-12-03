@@ -1,6 +1,7 @@
 //  Copyright © AndreyLysikov
 //  SPDX-License-Identifier: Apache-2.0
 
+using System.Diagnostics;
 using RemoteGameHub.App;
 using RemoteGameHub.Native;
 
@@ -37,6 +38,7 @@ internal sealed unsafe class NvencEncoder : IVideoEncoder
     private readonly bool _yuv444;
     private readonly StreamQuality _quality;
     private byte[] _header = Array.Empty<byte>();
+    private readonly ApiTiming _timing = new();
     private ulong _frameIndex;
     private bool _disposed;
 
@@ -316,7 +318,10 @@ internal sealed unsafe class NvencEncoder : IVideoEncoder
 
         if (_registered is not null)
         {
+            var unregisterWatch = System.Diagnostics.Stopwatch.StartNew();
             _api->Unregister(_session, _registered);
+            if (unregisterWatch.ElapsedMilliseconds >= ApiTiming.SlowCallMs)
+                Log.Warn($"NVENC unregister old input took {unregisterWatch.ElapsedMilliseconds} ms");
             _registered = null;
         }
 
@@ -332,7 +337,10 @@ internal sealed unsafe class NvencEncoder : IVideoEncoder
             BufferUsage = NvEnc.BufferUsageInputImage,
         };
 
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         NvEnc.Check(_api->Register(_session, &register), "NvEncRegisterResource");
+        if (watch.ElapsedMilliseconds >= ApiTiming.SlowCallMs)
+            Log.Warn($"NVENC register input took {watch.ElapsedMilliseconds} ms");
 
         _registered = register.RegisteredResource;
         _registeredTexture = texture;
@@ -343,12 +351,17 @@ internal sealed unsafe class NvencEncoder : IVideoEncoder
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
+        var started = Stopwatch.GetTimestamp();
         var map = new NvEnc.MapInputResource
         {
             Version = NvEnc.MapInputResourceVer,
             RegisteredResource = RegisteredInput(texture),
         };
         NvEnc.Check(_api->MapResource(_session, &map), "NvEncMapInputResource");
+
+        var timing = _timing;
+        timing.Start(started);
+        timing.Note("map input");
 
         try
         {
@@ -368,7 +381,9 @@ internal sealed unsafe class NvencEncoder : IVideoEncoder
                 PictureStruct = NvEnc.PicStructFrame,
             };
 
+            timing.Mark();
             var status = _api->EncodePicture(_session, &pic);
+            timing.Note("encode picture");
 
             // With no B frames and PTD on this should never be asked for, but the header allows
             // it and answering wrongly would mean locking a bitstream that holds nothing.
@@ -381,7 +396,9 @@ internal sealed unsafe class NvencEncoder : IVideoEncoder
                 Version = NvEnc.LockBitstreamVer,
                 OutputBitstream = _bitstream,
             };
+            timing.Mark();
             NvEnc.Check(_api->LockBitstreamBuffer(_session, &@lock), "NvEncLockBitstream");
+            timing.Note("lock bitstream");
 
             try
             {
@@ -393,13 +410,71 @@ internal sealed unsafe class NvencEncoder : IVideoEncoder
             }
             finally
             {
+                timing.Mark();
                 _api->UnlockBitstreamBuffer(_session, _bitstream);
+                timing.Note("unlock bitstream");
             }
         }
         finally
         {
+            timing.Mark();
             _api->UnmapResource(_session, map.MappedResource);
+            timing.Note("unmap input");
+            timing.Report();
         }
+    }
+
+    // One slow frame tells us only "the encoder". The individual synchronous NVENC calls tell us
+    // whether it is submitting work, waiting for the bitstream, or releasing resources that stalls.
+    private sealed class ApiTiming
+    {
+        internal const int SlowCallMs = 100;
+        private const int SlowFrameMs = 500;
+        private const int MaxCalls = 8;
+        private readonly string[] _names = new string[MaxCalls];
+        private readonly long[] _milliseconds = new long[MaxCalls];
+        private long _wholeStarted;
+        private long _marked;
+        private int _count;
+        private bool _slow;
+
+        internal void Start(long started)
+        {
+            _wholeStarted = _marked = started;
+            _count = 0;
+            _slow = false;
+        }
+
+        internal void Mark() => _marked = Stopwatch.GetTimestamp();
+
+        internal void Note(string name)
+        {
+            var now = Stopwatch.GetTimestamp();
+            var ms = (now - _marked) * 1000 / Stopwatch.Frequency;
+
+            if (ms >= SlowCallMs) _slow = true;
+            if (Elapsed(now) < SlowFrameMs && !_slow) return;
+
+            if (_count < MaxCalls)
+            {
+                _names[_count] = name;
+                _milliseconds[_count++] = ms;
+            }
+        }
+
+        internal void Report()
+        {
+            var now = Stopwatch.GetTimestamp();
+            if (!_slow && Elapsed(now) < SlowFrameMs) return;
+
+            var detail = _count == 0
+                ? "the individual calls were below 100 ms; the remainder is scheduling or managed work"
+                : string.Join(", ", _names.Take(_count).Select((name, index) =>
+                    $"{name} {_milliseconds[index]} ms"));
+            Log.Warn($"NVENC frame took {Elapsed(now)} ms: {detail}");
+        }
+
+        private long Elapsed(long now) => (now - _wholeStarted) * 1000 / Stopwatch.Frequency;
     }
 
     public void Dispose()
@@ -411,7 +486,10 @@ internal sealed unsafe class NvencEncoder : IVideoEncoder
 
         if (_registered is not null) _api->Unregister(_session, _registered);
         if (_bitstream is not null) _api->DestroyBitstream(_session, _bitstream);
+        var watch = Stopwatch.StartNew();
         _api->DestroyEncoder(_session);
+        if (watch.ElapsedMilliseconds >= ApiTiming.SlowCallMs)
+            Log.Warn($"NVENC destroy encoder took {watch.ElapsedMilliseconds} ms");
 
         _registered = null;
         _bitstream = null;

@@ -6,8 +6,8 @@ using RemoteGameHub.Library;
 
 namespace RemoteGameHub.Media;
 
-// The desktop scale and the HDR switch a stream replaced, which Windows keeps past this process. A
-// row lives until it is put back; one still there at a start is a restore that never happened.
+// The desktop scale, mode and HDR switch a stream replaced, which Windows keeps past this process.
+// A row lives until it is put back; one still there at a start is a restore that never happened.
 internal sealed class ScaleStore
 {
     private readonly Database _database;
@@ -158,5 +158,99 @@ internal sealed class ScaleStore
             Log.Info($"the desktop scale of {device} could not be removed from the database " +
                      $"({error.Message}); the next start finds it already in place");
         }
+    }
+
+    // A mode is remembered before the first attempt to change it. Never replace the oldest row:
+    // a second stream sees the mode the first one left, not the person's original setting.
+    internal DisplayMode RememberMode(string device, DisplayMode mode) =>
+        RememberMode(device, mode, out _);
+
+    // created tells the caller whether it owns the new row and may remove it if no change happened.
+    internal DisplayMode RememberMode(string device, DisplayMode mode, out bool created)
+    {
+        created = false;
+        try
+        {
+            lock (_database.Gate)
+            {
+                using (var insert = _database.Command(
+                    "INSERT INTO display_modes (device, width, height, refresh_hz, bits_per_pixel) " +
+                    "VALUES ($device, $width, $height, $refreshHz, $bitsPerPixel) " +
+                    "ON CONFLICT (device) DO NOTHING;"))
+                {
+                    ModeParameters(insert, device, mode);
+                    created = insert.ExecuteNonQuery() == 1;
+                }
+
+                using var select = _database.Command(
+                    "SELECT width, height, refresh_hz, bits_per_pixel FROM display_modes " +
+                    "WHERE device = $device;");
+                select.Parameters.AddWithValue("$device", device);
+
+                using var reader = select.ExecuteReader();
+                return reader.Read()
+                    ? new DisplayMode(reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2),
+                                      reader.GetInt32(3))
+                    : mode;
+            }
+        }
+        catch (Exception error)
+        {
+            Log.Info($"the display mode to go back to could not be written to the database: {error.Message}");
+            return mode;
+        }
+    }
+
+    internal IReadOnlyList<(string Device, DisplayMode Mode)> AllModes()
+    {
+        var modes = new List<(string, DisplayMode)>();
+
+        try
+        {
+            lock (_database.Gate)
+            {
+                using var command = _database.Command(
+                    "SELECT device, width, height, refresh_hz, bits_per_pixel FROM display_modes;");
+
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                    modes.Add((reader.GetString(0), new DisplayMode(reader.GetInt32(1),
+                        reader.GetInt32(2), reader.GetInt32(3), reader.GetInt32(4))));
+            }
+        }
+        catch (Exception error)
+        {
+            Log.Warn($"the display modes left by earlier streams could not be read ({error.Message})");
+        }
+
+        return modes;
+    }
+
+    internal void ForgetMode(string device)
+    {
+        try
+        {
+            lock (_database.Gate)
+            {
+                using var command = _database.Command("DELETE FROM display_modes WHERE device = $device;");
+                command.Parameters.AddWithValue("$device", device);
+                command.ExecuteNonQuery();
+            }
+        }
+        catch (Exception error)
+        {
+            Log.Info($"the display mode of {device} could not be removed from the database " +
+                     $"({error.Message}); the next start checks it again");
+        }
+    }
+
+    private static void ModeParameters(Microsoft.Data.Sqlite.SqliteCommand command, string device,
+                                       DisplayMode mode)
+    {
+        command.Parameters.AddWithValue("$device", device);
+        command.Parameters.AddWithValue("$width", mode.Width);
+        command.Parameters.AddWithValue("$height", mode.Height);
+        command.Parameters.AddWithValue("$refreshHz", mode.RefreshHz);
+        command.Parameters.AddWithValue("$bitsPerPixel", mode.BitsPerPixel);
     }
 }

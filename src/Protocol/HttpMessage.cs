@@ -20,12 +20,29 @@ internal sealed class HttpRequest
 
     internal string? Query(string name) => _query.TryGetValue(name, out var value) ? value : null;
 
-    // Everything after the path, for the log. Truncated: some parameters are long.
+    // Every parameter containing key material is hidden as a whole. The key name is decoded
+    // before this check, so a client's spelling or case cannot expose part of a value.
     internal string QueryForLog =>
         _query.Count == 0
             ? string.Empty
             : " " + string.Join(" ", _query.Select(pair =>
-                $"{pair.Key}={(pair.Value.Length > 24 ? pair.Value[..24] + "…" : pair.Value)}"));
+                $"{pair.Key}={(IsSecret(pair.Key) ? "<redacted>" : ForLog(pair.Value))}"));
+
+    internal static bool IsSecret(string name)
+    {
+        var normalized = name.Replace("_", "-", StringComparison.Ordinal);
+        return normalized.Equals("rikey", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("api-key", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("apikey", StringComparison.OrdinalIgnoreCase) ||
+               normalized.EndsWith("-key", StringComparison.OrdinalIgnoreCase) ||
+               normalized.EndsWith("-token", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("token", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("secret", StringComparison.OrdinalIgnoreCase) ||
+               normalized.EndsWith("-secret", StringComparison.OrdinalIgnoreCase) ||
+               normalized is "password" or "passwd" or "passphrase" or "authorization";
+    }
+
+    private static string ForLog(string value) => value.Length > 24 ? value[..24] + "…" : value;
 
     // A body larger than this is refused. The only body this server ever receives is one picture,
     // and a cover that will not fit in eight megabytes is not a cover.

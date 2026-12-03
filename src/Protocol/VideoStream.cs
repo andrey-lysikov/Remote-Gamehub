@@ -51,6 +51,9 @@ internal sealed class VideoStream : IDisposable
     // Every packet of the stream, counted. Not a ushort although the RTP sequence number is: the
     // same count goes out as a twenty-four-bit index the client reads as one that only ever rises.
     private uint _sequenceNumber;
+    private int _transientSendFailures;
+
+    internal int TransientSendFailures => Volatile.Read(ref _transientSendFailures);
 
     internal VideoStream(int port, string bindAddress, StreamNegotiation negotiation)
     {
@@ -264,7 +267,8 @@ internal sealed class VideoStream : IDisposable
 
                     try
                     {
-                        _socket.SendTo(shard, peer);
+                        if (!TransientDatagramSend.Send(_socket, shard, peer, "video"))
+                            Interlocked.Increment(ref _transientSendFailures);
                     }
                     catch (Exception error)
                     {

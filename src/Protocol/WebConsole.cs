@@ -786,6 +786,9 @@ internal sealed class WebConsole : IAsyncDisposable
         {
             var client = Escape(stream.ClientName ?? stream.Client);
             return Chip(CastIcon, Text.T("Streaming to {0}", client), client, " live") +
+                   (stream.ClientId is null ? string.Empty :
+                       $" <span class=dot title=\"{Text.T("Moonlight installation id")}\">" +
+                       $"id {Escape(GameStreamServer.ShortId(stream.ClientId))}</span>") +
                    $" <span class=dot>·</span> {stream.Detail}";
         }
 

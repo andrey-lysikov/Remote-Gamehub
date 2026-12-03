@@ -376,6 +376,25 @@ internal sealed class Database : IDisposable
             version = 19;
         }
 
+        if (version < 20)
+        {
+            // The display mode a stream replaced. Unlike a DPI/HDR switch, this is not a single
+            // number Windows can be asked for later: keep the whole original mode until it is back.
+            Execute(_connection,
+                """
+                CREATE TABLE display_modes (
+                    device         TEXT    PRIMARY KEY,
+                    width          INTEGER NOT NULL,
+                    height         INTEGER NOT NULL,
+                    refresh_hz     INTEGER NOT NULL,
+                    bits_per_pixel INTEGER NOT NULL
+                );
+                PRAGMA user_version = 20;
+                """);
+
+            version = 20;
+        }
+
         Log.Info(from == version
             ? $"database {Path}, schema version {version}"
             : $"database {Path}, schema migrated from version {from} to {version}");

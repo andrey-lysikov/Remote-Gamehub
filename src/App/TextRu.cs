@@ -27,6 +27,7 @@ internal static class TextRu
         ["<b>Windows does not sign you in by itself.</b> Your account has a password, so after a restart this host cannot be reached until somebody signs in at the machine."] =
             "<b>Windows не входит в систему автоматически.</b> У вашей учётной записи есть пароль, поэтому после перезагрузки хост недоступен, пока кто-нибудь не войдёт в систему за самим компьютером.",
         ["Streaming to {0}"] = "Трансляция на {0}",
+        ["Moonlight installation id"] = "ID установки Moonlight",
         ["Running {0}, without a stream"] = "Запущено приложение «{0}», без трансляции",
         ["a client is streaming from this machine; stop it first."] = "с этого компьютера уже идёт стрим; сначала остановите его.",
         ["A code is four digits."] = "Код — это четыре цифры.",

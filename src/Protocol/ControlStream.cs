@@ -30,9 +30,9 @@ internal sealed class ControlStream : IDisposable
     // because logged as an unhandled message it is ten lines a second and rotates the log away.
     private const ushort TypePeriodicPing = 0x0200;
 
-    // SS_SET_RGB_LED — host to client only, per moonlight-common-c, yet some client sends it
-    // back once a session too. Harmless, and understood well enough not to log.
-    private const ushort TypeSetRgbLed = 0x5502;
+    // SS_FRAME_FEC_STATUS (client to host, 23 bytes) shares the number with the six-byte
+    // SS_SET_RGB_LED (host to client) echo some clients send. The direction disambiguates them.
+    private const ushort TypeFrameFecStatus = 0x5502;
 
     // SS_SET_MOTION_EVENT: the client keeps a pad's motion sensors off until the host asks.
     private const ushort TypeSetMotionEvent = 0x5501;
@@ -65,6 +65,14 @@ internal sealed class ControlStream : IDisposable
     // and the last frame it had whole. The only measurement of the network this end ever gets.
     internal event Action<int, int, int>? LossReported;
 
+    // Detailed FEC accounting from Moonlight's Sunshine path. It is an incomplete block's original
+    // reception state, not proof of a final lost packet; parity may reconstruct all the missing data.
+    internal event Action<FrameFecStatus>? FecReported;
+
+    // A six-byte RGB LED echo is harmless; anything else of an unexpected size is worth saying
+    // once, but does not terminate the stream.
+    private bool _badFecSaid;
+
     internal ControlStream(int port, string bindAddress, byte[] riKey)
     {
         _cipher = new AesGcm(riKey, TagLength);
@@ -75,6 +83,10 @@ internal sealed class ControlStream : IDisposable
     }
 
     internal void Start() => _host.Start();
+
+    // Kept separate from the socket for deterministic protocol tests: the input is exactly the
+    // authenticated plaintext left by HandleMessage. Production always goes through decryption.
+    internal void PlaintextForTest(ReadOnlySpan<byte> plaintext) => HandlePlaintext(plaintext);
 
     // ------------------------------------------------------------------ receiving
 
@@ -103,11 +115,25 @@ internal sealed class ControlStream : IDisposable
 
             _cipher.Decrypt(nonce, ciphertext, tag, plaintext);
 
+            HandlePlaintext(plaintext);
+        }
+        catch (CryptographicException)
+        {
+            // A wrong key or a corrupted message. One is not worth killing the session over;
+            // a stream of them will show as an unresponsive client and time out on its own.
+            Log.Warn("a control message failed authentication and was dropped");
+        }
+    }
+
+    private void HandlePlaintext(ReadOnlySpan<byte> plaintext)
+    {
+        try
+        {
             if (plaintext.Length < 4) return;
             var type = BinaryPrimitives.ReadUInt16LittleEndian(plaintext);
-            var payloadLength = BinaryPrimitives.ReadUInt16LittleEndian(plaintext.AsSpan(2));
+            var payloadLength = BinaryPrimitives.ReadUInt16LittleEndian(plaintext[2..]);
             if (payloadLength > plaintext.Length - 4) return;
-            var payload = plaintext.AsSpan(4, payloadLength);
+            var payload = plaintext.Slice(4, payloadLength);
 
             switch (type)
             {
@@ -156,15 +182,31 @@ internal sealed class ControlStream : IDisposable
                         // the message wrongly, and only the bytes themselves can show how.
                         Log.Info($"the client's loss report is {payload.Length} byte(s), not the " +
                                  $"32 expected; the message decrypts to " +
-                                 $"{Convert.ToHexString(plaintext.AsSpan(0, Math.Min(40, plaintext.Length)))}");
+                                 $"{Convert.ToHexString(plaintext[..Math.Min(40, plaintext.Length)])}");
                     }
 
+                    break;
+
+                case TypeFrameFecStatus:
+                    if (FrameFecStatus.TryRead(payload, out var fec))
+                    {
+                        if (_ignored.Add(type))
+                            Log.Info("the client sends FEC status for incomplete blocks; " +
+                                     "the ten-second stream report will include its packet accounting");
+                        FecReported?.Invoke(fec);
+                    }
+                    // A six-byte packet is SS_SET_RGB_LED echoed by some clients: ignore as before.
+                    else if (payload.Length != 6 && !_badFecSaid)
+                    {
+                        _badFecSaid = true;
+                        Log.Info($"a 0x{type:X4} control message is neither the 23-byte FEC status " +
+                                 $"nor a six-byte RGB LED report ({payload.Length} bytes); it is ignored");
+                    }
                     break;
 
                 case TypeStartB:
                 case TypeFrameStats:
                 case TypePeriodicPing:
-                case TypeSetRgbLed:
                     // Handshake chatter, the keep-alive, periodic reports, and the client quirk
                     // above. Nothing acts on them yet.
                     break;
@@ -177,11 +219,12 @@ internal sealed class ControlStream : IDisposable
                     break;
             }
         }
-        catch (CryptographicException)
+        catch (Exception error)
         {
-            // A wrong key or a corrupted message. One is not worth killing the session over;
-            // a stream of them will show as an unresponsive client and time out on its own.
-            Log.Warn("a control message failed authentication and was dropped");
+            // A malformed packet or an unexpected client must not take down the receive thread.
+            // Authentication has already succeeded; this is a packet handling problem only.
+            Log.WarnOccasionally("control packet",
+                $"a control packet could not be handled: {error.GetType().Name}: {error.Message}");
         }
     }
 

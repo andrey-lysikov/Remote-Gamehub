@@ -78,5 +78,6 @@ The settings live in `Remote-Gamehub.conf`:
 ## Tech
 
 - Written in C#, for Windows 11 or newer
+- Needs the [.NET 11 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/11.0) on the host
 - A discrete NVIDIA or AMD card only.
 - Based on [LizardByte Sunshine](https://app.lizardbyte.dev/Sunshine/)

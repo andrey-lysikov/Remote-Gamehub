@@ -45,6 +45,92 @@ public class HttpRequestTests
     }
 
     [Fact]
+    public async Task Session_keys_are_never_written_to_the_log_even_in_part()
+    {
+        var request = await Read("GET /launch?RIKEY=0123456789ABCDEFFEDCBA9876543210&mode=1920x1080x60 HTTP/1.1\r\n\r\n");
+
+        Assert.NotNull(request);
+        Assert.Contains("RIKEY=<redacted>", request.QueryForLog);
+        Assert.Contains("mode=1920x1080x60", request.QueryForLog);
+        Assert.DoesNotContain("0123456789ABCDEF", request.QueryForLog);
+        Assert.Equal("0123456789ABCDEFFEDCBA9876543210", request.Query("rikey"));
+    }
+
+    [Fact]
+    public async Task The_launch_client_id_is_metadata_and_does_not_replace_certificate_identity()
+    {
+        var request = await Read("GET /launch?appid=1&rikey=0123456789ABCDEFFEDCBA9876543210&rikeyid=7&uniqueid=ABCDEF0123456789&uuid=random HTTP/1.1\r\n\r\n");
+        var launch = GameStreamServer.ReadLaunchRequest(request!);
+
+        Assert.NotNull(launch);
+        Assert.Equal("abcdef0123456789", launch.ClientId);
+        Assert.Equal("0123456789ABCDEFFEDCBA9876543210", Convert.ToHexString(launch.RiKey));
+
+        var known = new KnownClient(1, "0123456789ABCDEF", "Living-room TV", "certificate fingerprint",
+            DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch);
+        var identified = GameStreamServer.IdentifyClient(launch, known);
+        Assert.Equal("Living-room TV", identified.ClientName);
+        Assert.Equal("0123456789ABCDEF", identified.PairedClientId);
+        Assert.Equal(launch.RiKey, identified.RiKey);
+        Assert.Equal(launch.RiKeyId, identified.RiKeyId);
+    }
+
+    [Fact]
+    public async Task A_different_reported_client_id_never_overwrites_the_paired_identity()
+    {
+        var request = await Read("GET /launch?appid=1&rikey=0123456789ABCDEFFEDCBA9876543210&rikeyid=7&uniqueid=ABCDEF0123456789 HTTP/1.1\r\n\r\n");
+        var launch = GameStreamServer.ReadLaunchRequest(request!)!;
+        var known = new KnownClient(1, "original-id", "Living-room TV", "fingerprint",
+            DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch);
+        var identified = GameStreamServer.IdentifyClient(launch, known);
+
+        Assert.Equal("original-id", identified.PairedClientId);
+        Assert.Equal("abcdef0123456789", identified.ClientId);
+    }
+
+    [Theory]
+    [InlineData("riKey")]
+    [InlineData("RIKEY")]
+    [InlineData("api-key")]
+    [InlineData("api_key")]
+    [InlineData("access-token")]
+    [InlineData("client-secret")]
+    [InlineData("password")]
+    public void Secret_query_names_are_case_and_separator_insensitive(string name)
+    {
+        Assert.True(HttpRequest.IsSecret(name));
+    }
+
+    [Fact]
+    public async Task Encoded_secret_names_do_not_leak_and_client_id_is_not_shortened_as_a_secret()
+    {
+        var request = await Read("GET /launch?ri%6bey=very-secret-key&uniqueid=ABCDEF0123456789abcdef0123456789abcdef HTTP/1.1\r\n\r\n");
+
+        Assert.NotNull(request);
+        Assert.Contains("rikey=<redacted>", request.QueryForLog);
+        const string id = "ABCDEF0123456789abcdef0123456789abcdef";
+        var expected = "uniqueid=" + id[..24] + "…";
+        Assert.Contains(expected, request.QueryForLog);
+        Assert.DoesNotContain("very-secret-key", request.QueryForLog);
+    }
+
+    [Fact]
+    public void A_valid_64_character_launch_client_id_is_preserved()
+    {
+        var id = "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789";
+        Assert.Equal(id.ToLowerInvariant(), GameStreamServer.ReadClientId(id));
+    }
+
+    [Theory]
+    [InlineData("0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0")]
+    public async Task An_invalid_or_oversized_launch_client_id_is_ignored(string id)
+    {
+        var request = await Read("GET /launch?appid=1&rikey=0123456789ABCDEFFEDCBA9876543210&rikeyid=7&uniqueid=" + id + " HTTP/1.1\r\n\r\n");
+
+        Assert.Null(GameStreamServer.ReadLaunchRequest(request!)!.ClientId);
+    }
+
+    [Fact]
     public async Task A_connection_that_ends_early_is_null_not_an_error()
     {
         Assert.Null(await Read("GET /serverinfo HTTP/1.1\r\nHost: x\r\n"));

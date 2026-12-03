@@ -36,6 +36,38 @@ public class HostProgramTests
         Assert.Equal(@"C:\llama\llama-server.exe", target.FullCommand);
     }
 
+    [Theory]
+    [InlineData(@"C:\server\server.exe --api-key top-secret --port 8080",
+                @"C:\server\server.exe --api-key <redacted> --port 8080")]
+    [InlineData(@"C:\server\server.exe --API_KEY=""two words"" --model model.gguf",
+                @"C:\server\server.exe --API_KEY=<redacted> --model model.gguf")]
+    [InlineData(@"C:\server\server.exe --token=abc --password ""another secret""",
+                @"C:\server\server.exe --token=<redacted> --password <redacted>")]
+    [InlineData(@"C:\server\server.exe --api-key --port 8080",
+                @"C:\server\server.exe --api-key <redacted> --port 8080")]
+    [InlineData(@"C:\server\server.exe --password ""-secret"" --port 8080",
+                @"C:\server\server.exe --password <redacted> --port 8080")]
+    [InlineData(@"C:\server\server.exe --password ""-secret starts with dash"" --port 8080",
+                @"C:\server\server.exe --password <redacted> --port 8080")]
+    [InlineData(@"C:\server\server.exe --api-key",
+                @"C:\server\server.exe --api-key <redacted>")]
+    [InlineData(@"C:\server\server.exe --APIKEY=topsecret --port=8080",
+                @"C:\server\server.exe --APIKEY=<redacted> --port=8080")]
+    [InlineData(@"C:\server\server.exe --api-key ""a ""key"" and spaces"" --port 8080",
+                @"C:\server\server.exe --api-key <redacted> --port 8080")]
+    [InlineData(@"C:\server\server.exe --password ""quoted --api-key visible"" --port 8080",
+                @"C:\server\server.exe --password <redacted> --port 8080")]
+    [InlineData(@"C:\server\server.exe --api-key="""" --port 8080",
+                @"C:\server\server.exe --api-key=<redacted> --port 8080")]
+    [InlineData(@"C:\server\server.exe --private-key=C:\keys\private.pem --port 8080",
+                @"C:\server\server.exe --private-key=<redacted> --port 8080")]
+    public void Secret_command_arguments_do_not_reach_the_log(string command, string logged)
+    {
+        Assert.Equal(logged, HostProgram.CommandForLog(command));
+        Assert.DoesNotContain("secret", HostProgram.CommandForLog(command), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("top-secret", HostProgram.CommandForLog(command));
+    }
+
     [Fact]
     public void A_program_without_a_stream_is_not_searched_for_a_cover()
     {

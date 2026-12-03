@@ -62,7 +62,7 @@ internal sealed class DisplayAdaptation : IDisposable
             // HDR first: turning advanced color on or off was seen resetting this screen back
             // to its own mode, which would silently undo a resolution change made before it.
             previousHdr = ApplyHdr(name, wantHdr, canEncodeHdr, scales);
-            previousMode = ApplyMode(name, width, height, fps);
+            previousMode = ApplyMode(name, width, height, fps, scales);
 
             if (scaleForClient)
             {
@@ -271,7 +271,8 @@ internal sealed class DisplayAdaptation : IDisposable
 
     // Changes the mode when a closer one exists, and answers with the one that was replaced —
     // or null when nothing was changed and there is nothing to put back.
-    private static DisplayMode? ApplyMode(string deviceName, int width, int height, int fps)
+    private static DisplayMode? ApplyMode(string deviceName, int width, int height, int fps,
+                                          ScaleStore scales)
     {
         var current = Current(deviceName);
         if (current is null)
@@ -304,17 +305,162 @@ internal sealed class DisplayAdaptation : IDisposable
             return null;
         }
 
+        // Before the first change, so an abrupt worker stop does not lose the original mode.
+        // If another stream's restore is already owed, its older row is deliberately retained.
+        ClaimMode(deviceName);
+
+        var previous = scales.RememberMode(deviceName, current, out var ownsRow);
+
         if (!SetPatiently(deviceName, wanted))
         {
+            if (ownsRow && ModesEqual(Current(deviceName), current))
+            {
+                scales.ForgetMode(deviceName);
+                ReleaseMode(deviceName);
+            }
             Log.Warn($"the screen refused {wanted} on {ModeAttempts} tries; it stays at {current}");
             return null;
         }
 
+        ScheduleModeRestore(scales);
         Log.Event($"the client asked for {width}x{height} at {fps} fps; " +
-                 $"the screen was {current} and is now {wanted}, and will be put back afterwards");
+                 $"the screen was {previous} and is now {wanted}, and will be put back afterwards");
 
-        return current;
+        return previous;
     }
+
+    // A failed or interrupted stream leaves the original mode in the database. Repeating the
+    // restore at a later start covers a driver that was busy changing DPI/HDR or shutting down.
+    internal static void RestoreLeftoverModes(ScaleStore scales)
+    {
+        lock (ModeRestoreGate)
+        {
+            foreach (var (deviceName, mode) in scales.AllModes())
+            {
+                if (ModesInUse.Contains(deviceName)) continue;
+
+                try
+                {
+                    var current = Current(deviceName);
+                    if (current is null)
+                    {
+                        Log.Info($"a stream left {deviceName} in another mode, and that screen is not " +
+                                 "active now; its original mode is kept for a later start");
+                        continue;
+                    }
+
+                    if (!ModesEqual(current, mode) && !SetPatiently(deviceName, mode))
+                    {
+                        Log.WarnOccasionally("restore display mode " + deviceName,
+                            $"the display mode a stream left on {deviceName} could not be restored " +
+                            $"to {mode}; it is kept for a later attempt");
+                        continue;
+                    }
+
+                    scales.ForgetMode(deviceName);
+                    if (!ModesEqual(current, mode))
+                    {
+                        Log.Event($"a stream that did not end left {deviceName} in another mode; " +
+                                  $"it is back to {mode}");
+                    }
+                }
+                catch (Exception error)
+                {
+                    Log.Warn($"the display mode a stream left on {deviceName} could not be restored: {error.Message}");
+                }
+            }
+        }
+    }
+
+    private static readonly object ModeRestoreGate = new();
+    private static readonly HashSet<string> ModesInUse = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, ModeRestoreRetry> ModeRetries = new(StringComparer.Ordinal);
+
+    // A stream owns the screen's mode. No startup or deferred restore may switch it underneath.
+    internal static void ClaimMode(string device)
+    {
+        lock (ModeRestoreGate)
+        {
+            ModesInUse.Add(device);
+            if (ModeRetries.Remove(device, out var retry)) retry.Timer.Dispose();
+        }
+    }
+
+    internal static void ReleaseMode(string device)
+    {
+        lock (ModeRestoreGate) ModesInUse.Remove(device);
+    }
+
+    private sealed class ModeRestoreRetry
+    {
+        internal readonly System.Threading.Timer Timer;
+        internal int Attempts;
+
+        internal ModeRestoreRetry(TimerCallback callback, ScaleStore scales)
+        {
+            Timer = new System.Threading.Timer(callback, scales, 250, Timeout.Infinite);
+        }
+    }
+
+    // A rejected Win32 call gets a short run of deferred tries; no timer touches a stream's screen.
+    internal static void ScheduleModeRestore(ScaleStore scales)
+    {
+        lock (ModeRestoreGate)
+        {
+            foreach (var (device, _) in scales.AllModes())
+            {
+                if (!ModesInUse.Contains(device) && !ModeRetries.ContainsKey(device))
+                    ModeRetries[device] = new ModeRestoreRetry(RetryModeRestore, scales);
+            }
+        }
+    }
+
+    private static void RetryModeRestore(object? state)
+    {
+        if (state is not ScaleStore scales) return;
+
+        string device;
+        lock (ModeRestoreGate)
+        {
+            var pending = ModeRetries.FirstOrDefault();
+            if (pending.Value is null || ModesInUse.Contains(pending.Key)) return;
+
+            device = pending.Key;
+            pending.Value.Attempts++;
+        }
+
+        try
+        {
+            RestoreLeftoverModes(scales);
+        }
+        finally
+        {
+            lock (ModeRestoreGate)
+            {
+                if (ModeRetries.TryGetValue(device, out var retry))
+                {
+                    var finished = retry.Attempts >= 12 ||
+                                   !scales.AllModes().Any(item => item.Device == device);
+                    if (finished)
+                    {
+                        ModeRetries.Remove(device);
+                        retry.Timer.Dispose();
+                        if (retry.Attempts >= 12)
+                            Log.Warn($"the original mode of {device} is still saved; restoring it is left " +
+                                     "to a display change or the next start");
+                    }
+                    else
+                    {
+                        retry.Timer.Change(retry.Attempts < 6 ? 250 : 5000, Timeout.Infinite);
+                    }
+                }
+            }
+        }
+    }
+
+    private static bool ModesEqual(DisplayMode? left, DisplayMode? right) =>
+        left is not null && left.Width == right!.Width && left.Height == right.Height &&
+        left.RefreshHz == right.RefreshHz && left.BitsPerPixel == right.BitsPerPixel;
 
     // A screen faster than the stream but no multiple of it gives its frames unevenly, which is
     // seen as a judder and looks like a slow network. Said here, where the rate is chosen.
@@ -341,18 +487,37 @@ internal sealed class DisplayAdaptation : IDisposable
 
     private static bool SetPatiently(string deviceName, DisplayMode wanted)
     {
-        for (var attempt = 1; ; attempt++)
+        // ChangeDisplaySettings can report success before the driver has finished the mode
+        // transition. Read it back instead of treating that acknowledgement as proof.
+        var current = Current(deviceName);
+        var result = RetryModeChange(wanted, current,
+            () => Set(deviceName, wanted),
+            () => Current(deviceName),
+            delay: static () => Thread.Sleep(ModeRetryDelayMs));
+
+        if (result.Succeeded && result.Attempts > 1)
+            Log.Info($"the screen reached {wanted} on try {result.Attempts}");
+
+        return result.Succeeded;
+    }
+
+    // The retry and read-back policy, apart from Win32 so a temporary refusal and an eventually
+    // successful asynchronous transition are tested without changing the test machine's screen.
+    internal static (bool Succeeded, int Attempts) RetryModeChange(
+        DisplayMode wanted, DisplayMode? current, Func<bool> set, Func<DisplayMode?> read,
+        Action delay, int maxAttempts = ModeAttempts)
+    {
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            if (Set(deviceName, wanted))
-            {
-                if (attempt > 1) Log.Info($"the screen took {wanted} on try {attempt}");
-                return true;
-            }
+                if (ModesEqual(current, wanted)) return (true, attempt - 1);
 
-            if (attempt >= ModeAttempts) return false;
+            set();
+            current = read();
 
-            Thread.Sleep(ModeRetryDelayMs);
+            if (attempt < maxAttempts) delay();
         }
+
+        return (ModesEqual(current, wanted), maxAttempts);
     }
 
     // HDR on when the client can show it and the card can encode it in ten bits, off otherwise —
@@ -628,15 +793,26 @@ internal sealed class DisplayAdaptation : IDisposable
             if (_previousMode is not null)
             {
                 var step = Stopwatch.StartNew();
-                if (Set(_deviceName, _previousMode))
+                var restored = SetPatiently(_deviceName, _previousMode);
+                if (restored)
+                {
+                    _scales.ForgetMode(_deviceName);
                     Log.Event($"the screen is back to {_previousMode} in {step.ElapsedMilliseconds} ms");
+                }
                 else
+                {
                     Log.Warn($"the screen could not be put back to {_previousMode} " +
-                             $"({step.ElapsedMilliseconds} ms)");
+                             $"({step.ElapsedMilliseconds} ms); its original mode is kept for deferred attempts");
+                }
+
+                ReleaseMode(_deviceName);
+                if (_scales.AllModes().Any(item => item.Device == _deviceName))
+                    ScheduleModeRestore(_scales);
             }
         }
         catch (Exception error)
         {
+            if (_previousMode is not null) ReleaseMode(_deviceName);
             Log.Warn($"the screen could not be restored: {error.Message} " +
                      $"({whole.ElapsedMilliseconds} ms)");
         }

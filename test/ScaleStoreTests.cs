@@ -41,4 +41,32 @@ public class ScaleStoreTests
         Assert.Empty(store.All());
         Assert.Single(store.AllHdr());
     }
+
+    [Fact]
+    public void The_original_display_mode_survives_reopening_and_later_streams()
+    {
+        using var folder = new TestFolder();
+        var original = new DisplayMode(1920, 1080, 59, 32);
+
+        using (var database = Database.Open(folder.Path))
+        {
+            var store = new ScaleStore(database);
+            Assert.Equal(original, store.RememberMode(@"\\.\DISPLAY1", original, out var created));
+            Assert.True(created);
+            Assert.Equal(original, store.RememberMode(@"\\.\DISPLAY1", original, out created));
+            Assert.False(created);
+
+            // A later stream sees 2880x1800/60, but must not overwrite what the person had.
+            Assert.Equal(original, store.RememberMode(@"\\.\DISPLAY1",
+                new DisplayMode(2880, 1800, 60, 32)));
+        }
+
+        using (var database = Database.Open(folder.Path))
+        {
+            var store = new ScaleStore(database);
+            Assert.Equal((@"\\.\DISPLAY1", original), Assert.Single(store.AllModes()));
+            store.ForgetMode(@"\\.\DISPLAY1");
+            Assert.Empty(store.AllModes());
+        }
+    }
 }

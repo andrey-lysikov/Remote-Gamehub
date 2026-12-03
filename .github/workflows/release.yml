@@ -2,8 +2,13 @@ name: Release
 
 on:
   push:
-    branches: [main]
+    tags: ['v[0-9]+.[0-9]+']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to rebuild (for example v2.5)
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -19,104 +24,64 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.x'
+          dotnet-version: '11.x'
 
-      - name: Decide whether this is a release
+      - name: Check the tag against the project and changelog.md
         id: check
         shell: pwsh
         run: |
+          $version = '${{ github.event.inputs.tag }}' -replace '^v', ''
+          if (-not $version) { $version = '${{ github.ref_name }}' -replace '^v', '' }
+          if ($version -notmatch '^\d+\.\d+$') { throw "Release version $version is not major.minor" }
+          $tag = "v$version"
+          Write-Host "Releasing $tag"
+
           $csproj = 'src/Remote-Gamehub.csproj'
-          $version = ([xml](Get-Content $csproj)).Project.PropertyGroup.Version | Where-Object { $_ }
-          if (-not $version) { throw "No <Version> in $csproj" }
-          $version = "$version".Trim()
-          Write-Host "Version in the project: $version"
-          if ($version -notmatch '^\d+\.\d+$') { throw "Version $version in $csproj is not major.minor" }
-
-          $tags = @(git tag --list 'v[0-9]*' --sort=-v:refname)
-          $previous = $tags | Select-Object -First 1
-          Write-Host "Newest tag: $(if ($previous) { $previous } else { '(none)' })"
-
-          $newer = $true
-          $rebuild = $false
-          if ($previous) {
-            $newer = [version]$version -gt [version]($previous -replace '^v', '')
-            if (-not $newer -and '${{ github.event_name }}' -eq 'workflow_dispatch' -and
-                [version]$version -eq [version]($previous -replace '^v', '')) {
-              $rebuild = $true
-              $newer = $true
-              $previous = $tags | Select-Object -Skip 1 -First 1
-              Write-Host "Started by hand on the released version: rebuilding v$version"
-            }
+          $projectVersion = ([xml](Get-Content $csproj)).Project.PropertyGroup.Version | Where-Object { $_ }
+          if (-not $projectVersion) { throw "No <Version> in $csproj" }
+          $projectVersion = "$projectVersion".Trim()
+          if ($projectVersion -ne $version) {
+            throw "Tag $tag does not match <Version>$projectVersion</Version> in $csproj"
           }
 
           $changelog = Get-Content 'changelog.md' -Raw
           $pattern = '(?ms)^##\s+' + [regex]::Escape($version) + '\s*$(.*?)(?=^##\s|\z)'
           $match = [regex]::Match($changelog, $pattern)
-          $described = $match.Success -and $match.Groups[1].Value.Trim().Length -gt 0
-
-          Write-Host "Higher than the tag: $newer; described in changelog.md: $described"
-
-          if (-not ($newer -and $described)) {
-            $reason = if (-not $newer) { "version $version is not higher than $previous" } else { "changelog.md has no section for $version" }
-            Write-Host "No release: $reason"
-            "release=false" >> $env:GITHUB_OUTPUT
-            "## No release`n`n$reason" >> $env:GITHUB_STEP_SUMMARY
-            exit 0
+          if (-not ($match.Success -and $match.Groups[1].Value.Trim().Length -gt 0)) {
+            throw "changelog.md has no section for $version"
           }
 
-          $tag = "v$version"
-          $link = if ($previous) {
-            "${{ github.server_url }}/${{ github.repository }}/compare/$previous...$tag"
-          } else {
-            "${{ github.server_url }}/${{ github.repository }}/commits/$tag"
-          }
-
-          $notes = $match.Groups[1].Value.Trim() + "`n`n**Full list of changes:** $link`n"
+          $notes = $match.Groups[1].Value.Trim() + "`n`n**Full list of changes:** ${{ github.server_url }}/${{ github.repository }}/commits/$tag`n"
           Set-Content -Path 'release-notes.md' -Value $notes -Encoding utf8
 
-          "release=true"     >> $env:GITHUB_OUTPUT
-          "rebuild=$($rebuild.ToString().ToLower())" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
           "tag=$tag"         >> $env:GITHUB_OUTPUT
 
       - name: Build the server
-        if: steps.check.outputs.release == 'true'
         shell: pwsh
         run: ./build.ps1
 
       - name: Build the installer
-        if: steps.check.outputs.release == 'true'
         shell: pwsh
         run: ./installer/installer.ps1 -Version ${{ steps.check.outputs.version }}
 
       - name: Publish the release
-        if: steps.check.outputs.release == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ('${{ steps.check.outputs.rebuild }}' -eq 'true') {
-            git tag -f ${{ steps.check.outputs.tag }} ${{ github.sha }}
-            git push -f origin ${{ steps.check.outputs.tag }}
-            gh release view ${{ steps.check.outputs.tag }} *> $null
-            if ($LASTEXITCODE -ne 0) {
-              gh release create ${{ steps.check.outputs.tag }} `
-                'build/Remote-Gamehub.msi' `
-                --title '${{ steps.check.outputs.tag }}' `
-                --notes-file release-notes.md `
-                --verify-tag
-              exit $LASTEXITCODE
-            }
-            gh release upload ${{ steps.check.outputs.tag }} 'build/Remote-Gamehub.msi' --clobber
-            gh release edit ${{ steps.check.outputs.tag }} --notes-file release-notes.md
-            exit 0
+          gh release view ${{ steps.check.outputs.tag }} *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create ${{ steps.check.outputs.tag }} `
+              'build/Remote-Gamehub.msi' `
+              --title '${{ steps.check.outputs.tag }}' `
+              --notes-file release-notes.md `
+              --verify-tag
+            exit $LASTEXITCODE
           }
-          gh release create ${{ steps.check.outputs.tag }} `
-            'build/Remote-Gamehub.msi' `
-            --title '${{ steps.check.outputs.tag }}' `
-            --notes-file release-notes.md `
-            --target ${{ github.sha }}
+          gh release upload ${{ steps.check.outputs.tag }} 'build/Remote-Gamehub.msi' --clobber
+          gh release edit ${{ steps.check.outputs.tag }} --notes-file release-notes.md
