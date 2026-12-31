@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6
+
+* Moonlight's 21-byte FEC status reports are parsed correctly
+* Display mode changes accept 59.94 Hz reported as 59 Hz and wait for the driver to finish the last transition; failure logs show the actual mode
+
 ## 2.5
 
 * Built on .NET 11; the .NET 11 Desktop Runtime is required on the host

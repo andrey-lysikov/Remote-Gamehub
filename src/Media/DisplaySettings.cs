@@ -293,8 +293,7 @@ internal sealed class DisplayAdaptation : IDisposable
 
         WarnIfUneven(supported, wanted, fps);
 
-        if (wanted.Width == current.Width && wanted.Height == current.Height &&
-            wanted.RefreshHz == current.RefreshHz)
+        if (ModesEqual(wanted, current))
         {
             // Nearest is not always equal: 170 fps asked of a screen that stops at 120 Hz.
             var asked = current.Width == width && current.Height == height && current.RefreshHz + 1 >= fps;
@@ -313,12 +312,15 @@ internal sealed class DisplayAdaptation : IDisposable
 
         if (!SetPatiently(deviceName, wanted))
         {
-            if (ownsRow && ModesEqual(Current(deviceName), current))
+            var after = Current(deviceName);
+            if (ownsRow && ModesEqual(after, current))
             {
                 scales.ForgetMode(deviceName);
                 ReleaseMode(deviceName);
             }
-            Log.Warn($"the screen refused {wanted} on {ModeAttempts} tries; it stays at {current}");
+            Log.Warn(after is null
+                ? $"the screen refused {wanted} on {ModeAttempts} tries; its current mode could not be read"
+                : $"the screen refused {wanted} on {ModeAttempts} tries; it is now {after}");
             return null;
         }
 
@@ -459,8 +461,8 @@ internal sealed class DisplayAdaptation : IDisposable
     }
 
     private static bool ModesEqual(DisplayMode? left, DisplayMode? right) =>
-        left is not null && left.Width == right!.Width && left.Height == right.Height &&
-        left.RefreshHz == right.RefreshHz && left.BitsPerPixel == right.BitsPerPixel;
+        left is not null && right is not null && left.Width == right.Width && left.Height == right.Height &&
+        Math.Abs(left.RefreshHz - right.RefreshHz) <= 1 && left.BitsPerPixel == right.BitsPerPixel;
 
     // A screen faster than the stream but no multiple of it gives its frames unevenly, which is
     // seen as a judder and looks like a slow network. Said here, where the rate is chosen.
@@ -509,7 +511,7 @@ internal sealed class DisplayAdaptation : IDisposable
     {
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
-                if (ModesEqual(current, wanted)) return (true, attempt - 1);
+            if (ModesEqual(current, wanted)) return (true, attempt - 1);
 
             set();
             current = read();
@@ -517,6 +519,10 @@ internal sealed class DisplayAdaptation : IDisposable
             if (attempt < maxAttempts) delay();
         }
 
+        if (ModesEqual(current, wanted)) return (true, maxAttempts);
+
+        delay();
+        current = read();
         return (ModesEqual(current, wanted), maxAttempts);
     }
 

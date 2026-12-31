@@ -30,7 +30,7 @@ internal sealed class ControlStream : IDisposable
     // because logged as an unhandled message it is ten lines a second and rotates the log away.
     private const ushort TypePeriodicPing = 0x0200;
 
-    // SS_FRAME_FEC_STATUS (client to host, 23 bytes) shares the number with the six-byte
+    // SS_FRAME_FEC_STATUS (client to host, 21 bytes) shares the number with the six-byte
     // SS_SET_RGB_LED (host to client) echo some clients send. The direction disambiguates them.
     private const ushort TypeFrameFecStatus = 0x5502;
 
@@ -199,7 +199,7 @@ internal sealed class ControlStream : IDisposable
                     else if (payload.Length != 6 && !_badFecSaid)
                     {
                         _badFecSaid = true;
-                        Log.Info($"a 0x{type:X4} control message is neither the 23-byte FEC status " +
+                        Log.Info($"a 0x{type:X4} control message is neither the 21-byte FEC status " +
                                  $"nor a six-byte RGB LED report ({payload.Length} bytes); it is ignored");
                     }
                     break;

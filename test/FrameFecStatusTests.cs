@@ -13,7 +13,7 @@ public class FrameFecStatusTests
                                   int totalParity = 4, int receivedParity = 3,
                                   ushort missingBeforeHighest = 1)
     {
-        var bytes = new byte[23];
+        var bytes = new byte[21];
         BinaryPrimitives.WriteUInt32BigEndian(bytes, 0x89ABCDEF);
         BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(4), 0xFFFE);
         BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(6), 0xFF00);
@@ -29,7 +29,7 @@ public class FrameFecStatusTests
     }
 
     [Fact]
-    public void The_wire_fields_are_big_endian_and_23_bytes_long()
+    public void The_wire_fields_are_big_endian_and_21_bytes_long()
     {
         Assert.True(FrameFecStatus.TryRead(Payload(), out var status));
 
@@ -61,6 +61,7 @@ public class FrameFecStatusTests
     [InlineData(0)]
     [InlineData(6)]
     [InlineData(22)]
+    [InlineData(23)]
     [InlineData(24)]
     public void Other_packet_sizes_are_not_misread_as_fec(int length)
     {

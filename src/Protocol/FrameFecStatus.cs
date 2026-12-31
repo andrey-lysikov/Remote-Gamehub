@@ -20,7 +20,7 @@ internal readonly record struct FrameFecStatus(
     byte MultiFecBlockIndex,
     byte MultiFecBlockCount)
 {
-    internal const int Size = 23;
+    internal const int Size = 21;
 
     internal static bool TryRead(ReadOnlySpan<byte> payload, out FrameFecStatus status)
     {

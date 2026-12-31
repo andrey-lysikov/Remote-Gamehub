@@ -72,16 +72,61 @@ public class DisplayModeRestoreTests
 
         Assert.False(result.Succeeded);
         Assert.Equal(4, result.Attempts);
-        Assert.Equal(3, delays);
+        Assert.Equal(4, delays);
     }
 
     [Fact]
     public void The_last_read_is_not_wasted_after_the_last_attempt()
     {
+        var delays = 0;
         var result = DisplayAdaptation.RetryModeChange(Original, Streaming,
-            () => true, () => Original, () => { }, maxAttempts: 1);
+            () => true, () => Original, () => delays++, maxAttempts: 1);
 
         Assert.True(result.Succeeded);
         Assert.Equal(1, result.Attempts);
+        Assert.Equal(0, delays);
+    }
+
+    [Theory]
+    [InlineData(59, 60)]
+    [InlineData(60, 59)]
+    [InlineData(119, 120)]
+    [InlineData(120, 119)]
+    public void Neighbouring_refresh_rates_do_not_cause_a_driver_call(int actual, int wanted)
+    {
+        var attempts = 0;
+        var result = DisplayAdaptation.RetryModeChange(
+            Original with { RefreshHz = wanted }, Original with { RefreshHz = actual },
+            () => { attempts++; return true; }, () => Original, () => { });
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(0, result.Attempts);
+        Assert.Equal(0, attempts);
+    }
+
+    [Fact]
+    public void A_different_resolution_is_never_the_same_mode()
+    {
+        var result = DisplayAdaptation.RetryModeChange(Original, Streaming,
+            () => false, () => Streaming, () => { }, maxAttempts: 1);
+
+        Assert.False(result.Succeeded);
+    }
+
+    [Fact]
+    public void A_mode_that_lands_after_the_last_attempt_is_accepted()
+    {
+        var reads = 0;
+        var delays = 0;
+        var result = DisplayAdaptation.RetryModeChange(Original, Streaming, () => true, () =>
+        {
+            reads++;
+            return reads == 1 ? Streaming : Original;
+        }, () => delays++, maxAttempts: 1);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(1, result.Attempts);
+        Assert.Equal(2, reads);
+        Assert.Equal(1, delays);
     }
 }

@@ -144,7 +144,7 @@ Runtime files (`Remote-Gamehub.conf/.log/.db/.pem`, `covers/`) live beside the e
 
 ## Monthly dependency check
 
-Last check: **2026-12-03**. At the start of a session, if this date is more than a month old:
+Last check: **2026-12-31**. At the start of a session, if this date is more than a month old:
 
 1. `dotnet list src/Remote-Gamehub.csproj package --outdated` and the same for
    `test/Remote-Gamehub.Tests.csproj`; update to the latest stable versions (no previews/RCs).
